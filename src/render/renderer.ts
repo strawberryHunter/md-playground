@@ -99,6 +99,13 @@ class Program {
   }
 }
 
+/** The corners of the two triangles of a quad know the same: every entry six times. */
+export function forCorners<T extends Int32Array | Float32Array>(data: T, components: number): T {
+  const all = new (data.constructor as new (length: number) => T)(6 * data.length);
+  for (let i = 0; i < all.length; i++) all[i] = data[components * Math.floor(i / components / 6) + (i % components)];
+  return all;
+}
+
 interface List {
   array: WebGLVertexArrayObject;
   count: number;
@@ -120,6 +127,16 @@ interface Picture {
   mistBuffer: WebGLFramebuffer;
 }
 
+/** Firefox gives the name at once, the others only on demand. */
+function nameOfCard(gl: GL): string {
+  const name = String(gl.getParameter(gl.RENDERER));
+  const info = name === "WebKit WebGL" ? gl.getExtension("WEBGL_debug_renderer_info") : null;
+  return info ? String(gl.getParameter(info.UNMASKED_RENDERER_WEBGL)) : name;
+}
+
+/** Whether a program draws: the one of Chrome, of Linux, of Windows or of macOS. */
+export const isSoftware = (card: string): boolean => /swiftshader|llvmpipe|softpipe|basic render|software/i.test(card);
+
 /** The graphics card can be taken from the page at any time. What is to be drawn is kept here, and handed over again when it comes back. */
 export class Renderer {
   private readonly gl: GL;
@@ -136,6 +153,9 @@ export class Renderer {
   /** colors and radii as the graphics card has them; null when they have to be written anew */
   private texels: Float32Array | null = null;
   private texelsFor: Colors | null = null;
+  /** whether the processor does the work of a graphics card that is not there; it may have to after a loss, too */
+  isSoftware = false;
+  private finished: WebGLSync | null = null;
 
   constructor(readonly canvas: HTMLCanvasElement) {
     const gl = canvas.getContext("webgl2", { alpha: false, antialias: false, depth: false, powerPreference: "high-performance" }) as GL | null;
@@ -157,6 +177,15 @@ export class Renderer {
     return this.gl.isContextLost();
   }
 
+  /** Whether the last picture is not finished yet; only known without a graphics card. */
+  get isDrawing(): boolean {
+    const { gl, finished } = this;
+    if (finished && gl.getSyncParameter(finished, gl.SYNC_STATUS) === gl.UNSIGNALED) return true;
+    gl.deleteSync(finished);
+    this.finished = null;
+    return false;
+  }
+
   /** Everything on the graphics card that does not depend on the molecules. */
   private build(): void {
     try {
@@ -169,6 +198,7 @@ export class Renderer {
 
   private make(): void {
     const { gl } = this;
+    this.isSoftware = isSoftware(nameOfCard(gl));
     this.programs = {
       sphere: new Program(gl, SPHERE_VERTEX, SPHERE_FRAGMENT),
       bond: new Program(gl, BOND_VERTEX, BOND_FRAGMENT),
@@ -196,7 +226,10 @@ export class Renderer {
     return texture;
   }
 
-  /** One instance per entry: whole numbers, and for bonds a radius as well. */
+  /**
+   * A quad per entry: whole numbers, and for bonds a radius as well. All quads are one long list of triangles, because
+   * the programs that draw without a graphics card take many times as long for copies of one quad.
+   */
   private fill(list: List, atoms: Int32Array, size: 1 | 2, radii?: Float32Array): void {
     const { gl } = this;
     gl.bindVertexArray(list.array);
@@ -205,11 +238,10 @@ export class Renderer {
       const buffer = gl.createBuffer()!;
       list.buffers.push(buffer);
       gl.bindBuffer(gl.ARRAY_BUFFER, buffer);
-      gl.bufferData(gl.ARRAY_BUFFER, data, gl.STATIC_DRAW);
+      gl.bufferData(gl.ARRAY_BUFFER, forCorners(data, components), gl.STATIC_DRAW);
       gl.enableVertexAttribArray(place);
       if (data instanceof Int32Array) gl.vertexAttribIPointer(place, components, gl.INT, 0, 0);
       else gl.vertexAttribPointer(place, components, gl.FLOAT, false, 0, 0);
-      gl.vertexAttribDivisor(place, 1);
     };
     attach(0, atoms, size);
     if (radii) attach(1, radii, 1);
@@ -345,10 +377,10 @@ export class Renderer {
     const uFog = [Math.max(0.1, camera.distance - 0.25 * size), camera.distance + 1.25 * size];
     const pixel = [1 / picture.width, 1 / picture.height];
 
-    const instances = (list: List) => {
+    const quads = (list: List) => {
       if (list.count === 0) return;
       gl.bindVertexArray(list.array);
-      gl.drawArraysInstanced(gl.TRIANGLE_STRIP, 0, 4, list.count);
+      gl.drawArrays(gl.TRIANGLES, 0, 6 * list.count);
     };
     const screen = (buffer: WebGLFramebuffer | null, width: number, height: number) => {
       gl.bindFramebuffer(gl.FRAMEBUFFER, buffer);
@@ -367,12 +399,12 @@ export class Renderer {
     gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT);
     const points = { uPositions: [0, this.positions] as [number, WebGLTexture], uLooks: [1, this.looks] as [number, WebGLTexture], uView, uProjection };
     programs.sphere.use(points, { uHeld: held ?? [0, 0] });
-    instances(this.lists.solid);
-    instances(this.lists.extra);
-    if (spring) instances(this.lists.spring);
+    quads(this.lists.solid);
+    quads(this.lists.extra);
+    if (spring) quads(this.lists.spring);
     programs.bond.use(points, { uHeld: held ?? [0, 0] });
-    instances(this.lists.bonds);
-    instances(this.lists.extraBonds);
+    quads(this.lists.bonds);
+    quads(this.lists.extraBonds);
     gl.disable(gl.DEPTH_TEST);
 
     // Shade at half the size, smoothed in both directions
@@ -410,12 +442,13 @@ export class Renderer {
       gl.enable(gl.BLEND);
       gl.blendFunc(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA);
       if (hasFrame) {
-        const width = (1.1 * picture.height) / camera.height;
+        // Thinner than this a line would miss pixels and look dashed
+        const width = Math.max(1.65, (1.1 * picture.height) / camera.height);
         programs.line.use({ ...points, uFog, uHalfWidth: [width / picture.width, width / picture.height], uColor: colors.frame }, { uHeld: [0, 0] });
-        instances(this.lists.frame);
+        quads(this.lists.frame);
       }
       programs.mist.use({ ...points, uFog, uStrength: look.mistStrength, uMiddle: camera.target, uCloud: cloud ?? [1e6, 2e6] }, { uHeld: [0, 0] });
-      instances(this.lists.mist);
+      quads(this.lists.mist);
       gl.disable(gl.BLEND);
       gl.disable(gl.DEPTH_TEST);
       gl.depthMask(true);
@@ -423,6 +456,10 @@ export class Renderer {
 
     programs.finish.use({ uPicture: [0, picture.composed], uPixel: pixel });
     screen(null, picture.width, picture.height);
+    if (this.isSoftware) {
+      this.finished = gl.fenceSync(gl.SYNC_GPU_COMMANDS_COMPLETE, 0);
+      gl.flush();
+    }
   }
 
   /** An empty picture. */

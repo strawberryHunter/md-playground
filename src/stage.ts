@@ -7,6 +7,7 @@ import { expand, locate, type System } from "./lib/topology";
 import { boxMiddle, follow, makeWhole, recentre } from "./lib/whole";
 import { around, Camera, multiply, type Quat } from "./render/camera";
 import { Renderer, type Colors } from "./render/renderer";
+import { Turns } from "./render/turns";
 import { Command, CommandError, Killed, type Spring } from "./sim/engine";
 import type { Files, Frame, RunDescription } from "./sim/protocol";
 import { rgb, type Palette } from "./theme";
@@ -76,6 +77,7 @@ export class Stage {
   /** pixels at the edges of the picture that other things cover */
   insets = { top: 0, right: 0, bottom: 0, left: 0 };
   private readonly renderer: Renderer;
+  private readonly turns = new Turns();
   private command: Command | null = null;
   private show: Show | null = null;
   /** what earlier parts of this run have written */
@@ -318,15 +320,19 @@ export class Stage {
     const width = canvas.clientWidth;
     const height = canvas.clientHeight;
     if (!figure || !box || width === 0 || height === 0 || this.whole.length === 0) return;
+    if (this.renderer.isSoftware) {
+      if (!this.turns.isDue(now, this.renderer.isDrawing)) return;
+      this.turns.begin(now);
+    }
     // A slow graphics card gets fewer pixels rather than fewer pictures
     const lasted = now - this.lastDraw;
     this.lastDraw = now;
-    this.slowFrames = lasted > 40 && lasted < 400 ? this.slowFrames + 1 : Math.max(0, this.slowFrames - 0.25);
+    this.slowFrames = lasted > 40 ? this.slowFrames + 1 : Math.max(0, this.slowFrames - 0.25);
     if (this.slowFrames > 20 && this.sharpness > 0.5) {
       this.sharpness *= 0.75;
       this.slowFrames = 0;
     }
-    const density = Math.min(2, Math.max(1.5, devicePixelRatio)) * this.sharpness;
+    const density = Math.min(2, Math.max(1.5, devicePixelRatio)) * (this.renderer.isSoftware ? 0.5 : this.sharpness);
     this.renderer.resize(width * density, height * density);
     camera.width = width;
     camera.height = height;
@@ -344,7 +350,8 @@ export class Stage {
     }
     if (this.turning && !this.paused) camera.turn = multiply(camera.turn, around([0, 0, 1], -0.0016 * Math.min(3, lasted / 16.7)) as Quat);
 
-    follow(this.shown, this.whole, box, 0.4);
+    // As soft as 0.4 is at 60 pictures per second, however many there are
+    follow(this.shown, this.whole, box, 1 - 0.6 ** (lasted / 16.7));
     figure.fillTubes(this.shown);
     if (this.focus) {
       const extra = this.focus.look.set(this.focus.find(this.shown, box));

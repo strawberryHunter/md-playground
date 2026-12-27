@@ -88,14 +88,16 @@ Your own `.tpr` or `.mdp` runs with the settings it has, only without an end (`-
 
 - **Engine.** [`engine/build.sh`](engine/build.sh) takes the official source, applies
   [a patch](engine/gromacs-2026.4-browser.patch) and compiles it with Emscripten. The patch fixes a handful of places where
-  WebAssembly is not x86, lets waiting threads sleep, and adds one small module (`imd/live.cpp`) that hands the positions to
-  the page between two steps and takes back a temperature, a spring or a pause.
+  WebAssembly is not x86, lets waiting threads sleep until they are woken, and adds one small module (`imd/live.cpp`) that
+  hands the positions to the page between two steps and takes back a temperature, a spring or a pause.
 - **Threads.** With shared memory the engine uses thread-MPI, one worker per rank. GitHub Pages cannot send the headers that
   shared memory needs, so [a service worker](public/isolate.js) adds them. Without it an engine without threads runs instead.
 - **Picture.** Written for this page in WebGL 2: spheres and bonds are exact shapes, not triangles, so a few thousand atoms
-  leave the processor to GROMACS.
+  leave the processor to GROMACS. On a computer without a graphics card the processor has to draw as well; it then makes a
+  few coarser pictures per second and keeps most of its time for the run.
 
-Tested in Chrome, Firefox and WebKit, the engine of Safari. The page fits a phone, but has not been tried on a real one yet.
+Tested in Chrome, Firefox and WebKit, the engine of Safari, on Windows, Linux and macOS
+([`browsers.yml`](.github/workflows/browsers.yml)). The page fits a phone, but has not been tried on a real one yet.
 
 ## Work on it
 

@@ -16,7 +16,7 @@ uniform ivec2 uHeld;          // atoms [x, y) are held or pointed at
 ivec2 at(int i) { return ivec2(i & 1023, i >> 10); }
 vec3 place(int i) { return (uView * vec4(texelFetch(uPositions, at(i), 0).xyz, 1.0)).xyz; }
 float held(int i) { return i >= uHeld.x && i < uHeld.y ? 1.0 : 0.0; }
-const vec2 CORNERS[4] = vec2[4](vec2(-1, -1), vec2(1, -1), vec2(-1, 1), vec2(1, 1));
+vec2 corner() { return vec2[6](vec2(-1, -1), vec2(1, -1), vec2(-1, 1), vec2(-1, 1), vec2(1, -1), vec2(1, 1))[gl_VertexID % 6]; }
 `;
 
 const SURFACE = `
@@ -49,8 +49,8 @@ void main() {
   vec3 up = cross(right, forward);
   float d2 = dot(vCenter, vCenter);
   float size = vRadius * sqrt(d2 / max(d2 - vRadius * vRadius, 1e-6));
-  vec2 corner = CORNERS[gl_VertexID] * size;
-  vPoint = vCenter + right * corner.x + up * corner.y;
+  vec2 at = corner() * size;
+  vPoint = vCenter + right * at.x + up * at.y;
   gl_Position = uProjection * vec4(vPoint, 1.0);
 }`;
 
@@ -92,10 +92,10 @@ void main() {
   side = dot(side, side) > 1e-10 ? normalize(side) : vec3(1, 0, 0);
   vec3 ahead = normalize(cross(middle, side));
   if (dot(ahead, vB - vA) < 0.0) ahead = -ahead;
-  vec2 corner = CORNERS[gl_VertexID];
-  vec3 end = corner.y < 0.0 ? vA : vB;
+  vec2 at = corner();
+  vec3 end = at.y < 0.0 ? vA : vB;
   // In front of the cylinder, so that perspective makes the quad a little larger than its outline
-  vPoint = end - normalize(end) * vRadius + (side * corner.x + ahead * corner.y) * vRadius * 1.1;
+  vPoint = end - normalize(end) * vRadius + (side * at.x + ahead * at.y) * vRadius * 1.1;
   gl_Position = uProjection * vec4(vPoint, 1.0);
 }`;
 
@@ -254,7 +254,7 @@ flat out float vStrength;
 void main() {
   vec4 look = texelFetch(uLooks, at(aAtom), 0);
   vec3 center = place(aAtom);
-  vCorner = CORNERS[gl_VertexID];
+  vCorner = corner();
   vColor = look.rgb;
   vStrength = 1.0 - 0.8 * smoothstep(uFog.x, uFog.y, -center.z);
   vec3 middle = (uView * vec4(uMiddle, 1.0)).xyz;
@@ -313,11 +313,11 @@ void main() {
   vec4 a = uProjection * vec4(place(aAtoms.x), 1.0);
   vec4 b = uProjection * vec4(place(aAtoms.y), 1.0);
   vec2 along = normalize((b.xy / b.w - a.xy / a.w) / uHalfWidth);
-  vec2 corner = CORNERS[gl_VertexID];
-  vec4 end = corner.y < 0.0 ? a : b;
-  vAcross = corner.x;
+  vec2 at = corner();
+  vec4 end = at.y < 0.0 ? a : b;
+  vAcross = at.x;
   vStrength = 1.0 - 0.65 * smoothstep(uFog.x, uFog.y, end.w);
-  gl_Position = end + vec4(vec2(-along.y, along.x) * uHalfWidth * corner.x * end.w, 0.0, 0.0);
+  gl_Position = end + vec4(vec2(-along.y, along.x) * uHalfWidth * at.x * end.w, 0.0, 0.0);
 }`;
 
 export const LINE_FRAGMENT = `${HEAD}

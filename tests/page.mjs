@@ -1,6 +1,6 @@
 /**
  * Uses the page as a person would: node tests/page.mjs [chromium|firefox|webkit|chrome] [part ...]
- * Parts: pull, heat, pause, save, record, scenes, card, protein, beads, system, wrong, phone, pages. Without a URL in $URL it serves dist/ itself (npm run build first).
+ * Parts: pull, heat, pause, save, record, scenes, card, processor, protein, beads, system, wrong, phone, pages. Without a URL in $URL it serves dist/ itself (npm run build first).
  * The browsers come with `npx playwright-core install chromium firefox webkit`; chrome is the one that is installed.
  */
 import assert from "node:assert/strict";
@@ -20,8 +20,9 @@ const folder = process.env.OUT ?? mkdtempSync(join(tmpdir(), "page-"));
 const server = process.env.URL ? null : await preview({ preview: { port: 0 } });
 const url = process.env.URL ?? server.resolvedUrls.local[0];
 const isChrome = name === "chrome" || name === "chromium";
+const channel = name === "chrome" ? "chrome" : undefined;
 const browser = await (isChrome ? playwright.chromium : playwright[name]).launch({
-  channel: name === "chrome" ? "chrome" : undefined,
+  channel,
   // Machines without a graphics card draw with the processor. Firefox on Linux needs a screen for that as well: xvfb-run -a node tests/page.mjs firefox
   args: isChrome ? (process.platform === "darwin" ? ["--enable-gpu", "--use-angle=metal"] : ["--enable-unsafe-swiftshader"]) : [],
   firefoxUserPrefs: name === "firefox" && process.platform !== "darwin" ? { "webgl.force-enabled": true } : undefined,
@@ -43,8 +44,8 @@ const ps = (text) => {
 };
 
 /** Requests have to be caught in `prepare`: page.route later waits for an answer from the threads, and those are busy. */
-async function open(scene, { prepare, ...options } = {}) {
-  const page = await browser.newPage({ viewport: { width: 1280, height: 800 }, acceptDownloads: true, ...options });
+async function open(scene, { prepare, on = browser, ...options } = {}) {
+  const page = await on.newPage({ viewport: { width: 1280, height: 800 }, acceptDownloads: true, ...options });
   const trouble = [];
   page.on("console", (message) => message.type() === "error" && trouble.push(message.text()));
   page.on("pageerror", (error) => trouble.push(String(error)));
@@ -250,6 +251,35 @@ const tests = {
     assert.equal(await page.getByRole("alert").count(), 0);
     await end();
     return "taken away at the start and later, and the picture came back";
+  },
+  async processor() {
+    if (!isChrome) return "without a graphics card: only tried in Chrome";
+    const prepare = (page) =>
+      page.addInitScript(() => {
+        globalThis.pictures = 0;
+        const real = WebGL2RenderingContext.prototype.fenceSync;
+        WebGL2RenderingContext.prototype.fenceSync = function (...how) {
+          globalThis.pictures++;
+          return real.apply(this, how);
+        };
+      });
+    const without = await playwright.chromium.launch({ channel, args: ["--disable-gpu", "--enable-unsafe-swiftshader"] });
+    try {
+      const { page, time, end } = await open("membrane", { prepare, on: without });
+      await drawn(page);
+      const [before, first] = [await time(), await page.evaluate(() => globalThis.pictures)];
+      await page.waitForTimeout(4000);
+      const [later, last] = [await time(), await page.evaluate(() => globalThis.pictures)];
+      const pictures = (last - first) / 4;
+      // Few and coarse ones, so that the engine gets most of the processor
+      assert.ok(pictures > 0.5 && pictures < 21, `${pictures} pictures per second`);
+      assert.ok(await page.locator("main canvas").evaluate((canvas) => canvas.width < canvas.clientWidth), "the picture is as fine as with a graphics card");
+      assert.ok(later > before);
+      await end();
+      return `${pictures} pictures per second, ${Math.round(((later - before) / 4) * 86.4)} ns/day meanwhile`;
+    } finally {
+      await without.close();
+    }
   },
   async protein() {
     const prepare = (page) => page.route("https://files.rcsb.org/download/1CRN.pdb", (route) => route.fulfill({ path: given("1CRN.pdb"), headers: { "access-control-allow-origin": "*" } }));
