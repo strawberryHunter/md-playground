@@ -59,8 +59,8 @@ It is GROMACS 2026.4, compiled to WebAssembly: the same `mdrun`, the same force 
 - The nanotube of the scene holds about five water molecules in a single file, as
   [Hummer, Rasaiah and Noworyta](https://doi.org/10.1038/35102535) found for theirs in 2001.
 - On one core of an Apple M4 Max it takes 1.2 times (membrane) to 1.4 times (water) the processor time of GROMACS compiled
-  for that computer with the same FFT library. With four threads the membrane runs at about 12,000 ns per day and Trp-cage
-  at about 180.
+  for that computer with the same FFT library. In the page, with four threads, the membrane runs at about 15,000 ns per day
+  and Trp-cage at about 200.
 
 ## What it is not
 
