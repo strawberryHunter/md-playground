@@ -140,7 +140,8 @@ export class Command {
         end();
         reject(error);
       };
-      worker.onerror = (event) => this.abandon(new Error(`The engine worker failed: ${event.message || "it could not be loaded"}`));
+      // A script that cannot be loaded is reported without words, and one of a thread as "[object Event]"
+      worker.onerror = (event) => this.abandon(new Error(`The engine worker failed: ${!event.message || event.message.includes("[object") ? "a part of it could not be loaded" : event.message}`));
       worker.onmessage = (event: MessageEvent<FromWorker>) => {
         const message = event.data;
         if (message.type === "frame") this.options.events?.onFrame?.(message.frame);

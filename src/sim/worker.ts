@@ -20,6 +20,9 @@ interface Engine {
 
 const scope = self as unknown as DedicatedWorkerGlobalScope;
 const post = (message: FromWorker, transfer: Transferable[] = []) => scope.postMessage(message, transfer);
+const fail = (error: unknown) => post({ type: "failed", message: error instanceof Error ? error.message : String(error), output: "" });
+// Where nobody waits for it, a failure would leave the page waiting for ever
+scope.addEventListener("unhandledrejection", (event) => fail(event.reason));
 
 /** Lets waiting messages in; a timer would sleep for 4 ms each time. */
 const { port1, port2 } = new MessageChannel();
@@ -41,7 +44,7 @@ scope.onmessage = (event: MessageEvent<ToWorker>) => {
     wake?.();
     return;
   }
-  run(message).catch((error: unknown) => post({ type: "failed", message: error instanceof Error ? error.message : String(error), output: "" }));
+  run(message).catch(fail);
 };
 
 async function run(job: Extract<ToWorker, { type: "run" }>): Promise<void> {

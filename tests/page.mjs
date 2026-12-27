@@ -32,7 +32,8 @@ async function bring(page, ...files) {
   await page.locator("input[type=file]").setInputFiles(files);
   await settled(page);
 }
-const settled = (page) => page.waitForFunction(() => /\d (ps|ns)\n/.test(document.querySelector("main").innerText) || document.querySelector("[role=alert]"), null, { timeout: 90_000 });
+/** There is no <main> yet while the page loads itself a second time, for the headers that threads need. */
+const settled = (page) => page.waitForFunction(() => /\d (ps|ns)\n/.test(document.querySelector("main")?.innerText ?? "") || document.querySelector("[role=alert]"), null, { timeout: 90_000 });
 const side = (page) => page.locator("aside").innerText();
 
 const ps = (text) => {
@@ -289,8 +290,9 @@ const tests = {
         const refuse = 'const Real = WebAssembly.Memory; WebAssembly.Memory = class extends Real { constructor(size) { if (size.maximum > 4096) throw new RangeError("Out of memory"); super(size); } };';
         await route.fulfill({ response: answer, body: `${refuse}\n${await answer.text()}` });
       });
-    const { page, end } = await open("membrane", { viewport: { width: 390, height: 844 }, hasTouch: true, prepare });
-    assert.ok(workers > 0, "the worker was not asked for");
+    // On a published page the requests go through the service worker, where they cannot be caught
+    const { page, end } = await open("membrane", { viewport: { width: 390, height: 844 }, hasTouch: true, prepare: server && prepare });
+    assert.ok(workers > 0 || !server, "the worker was not asked for");
     await page.waitForTimeout(800);
     const wide = await page.evaluate(() => document.documentElement.scrollWidth);
     assert.equal(wide, 390);
@@ -300,31 +302,36 @@ const tests = {
     await settled(page);
     assert.equal(await page.locator("[role=alert]").count(), 0, await page.locator("main").innerText());
     await end();
-    return "fits, and 256 MB of memory are enough";
+    return server ? "fits, and 256 MB of memory are enough" : "fits";
   },
 };
 
-/** The built page as GitHub Pages serves it: in a folder, and without the headers that allow threads. */
+/** The built page as GitHub Pages serves it: in the folder box/, and without the headers that allow threads. */
 tests.pages = async () => {
   const dist = fileURLToPath(new URL("../dist/", import.meta.url));
   assert.ok(existsSync(join(dist, "index.html")), "run npm run build first");
   const kinds = { ".html": "text/html", ".js": "text/javascript", ".mjs": "text/javascript", ".css": "text/css", ".svg": "image/svg+xml", ".gz": "application/gzip" };
   const plain = createServer((request, response) => {
     const path = decodeURIComponent(new URL(request.url, "http://x").pathname);
-    const file = join(dist, path.replace(/^\/box\//, "").replace(/^$/, "index.html"));
-    if (!path.startsWith("/box/") || !existsSync(file)) return response.writeHead(404).end();
+    const [, site, asked] = path.match(/^\/(box|refused|lost)\/(.*)$/) ?? [];
+    const file = join(dist, asked || "index.html");
+    if (!site || !existsSync(file)) return response.writeHead(404).end();
     const etag = `"${path.length}-${readFileSync(file).length}"`;
     if (request.headers["if-none-match"] === etag) return response.writeHead(304, { etag }).end();
-    response.writeHead(200, { "content-type": kinds[extname(file)] ?? "application/octet-stream", etag, "cache-control": "max-age=0" }).end(readFileSync(file));
+    // refused/ has the headers, but not for the script that every thread starts with
+    const headers = site === "lost" || (site === "refused" && asked !== "engine/gmx-mt.mjs") ? { "cross-origin-opener-policy": "same-origin", "cross-origin-embedder-policy": "require-corp" } : {};
+    response.writeHead(200, { "content-type": kinds[extname(file)] ?? "application/octet-stream", etag, "cache-control": "max-age=0", ...headers }).write(readFileSync(file));
+    // In lost/ something goes wrong in the worker where nobody waits for it
+    response.end(site === "lost" && /worker-/.test(asked) ? '\nPromise.reject(new Error("lost on the way"));' : "");
   });
   await new Promise((resolve) => plain.listen(0, "localhost", resolve));
-  const address = `http://localhost:${plain.address().port}/box/`;
+  const address = `http://localhost:${plain.address().port}`;
   const said = [];
   for (const serviceWorkers of ["allow", "block"]) {
     const context = await browser.newContext({ serviceWorkers });
     const page = await context.newPage();
-    await page.goto(`${address}#ice`);
-    await page.waitForFunction(() => document.querySelector("main") && (/\d (ps|ns)\n/.test(document.querySelector("main").innerText) || document.querySelector("[role=alert]")), null, { timeout: 60_000 });
+    await page.goto(`${address}/box/#ice`);
+    await settled(page);
     const alert = (await page.locator("[role=alert]").count()) > 0 ? await page.locator("[role=alert]").innerText() : null;
     const threads = (await page.locator("aside").innerText()).match(/on (\d+) threads?/)?.[1];
     assert.equal(await page.evaluate(() => crossOriginIsolated), serviceWorkers === "allow");
@@ -344,6 +351,15 @@ tests.pages = async () => {
     said.push(`${serviceWorkers === "allow" ? "with" : "without"} the service worker ${threads ? `${threads} thread${threads === "1" ? "" : "s"}` : "a clear message"}`);
     await context.close();
   }
+  // An engine that cannot start: the page has to say so, not to wait for ever
+  for (const [site, expected] of [["refused", /a part of it could not be loaded/], ["lost", /lost on the way/]]) {
+    const page = await browser.newPage();
+    await page.goto(`${address}/${site}/#ice`);
+    await page.locator("[role=alert]").waitFor({ timeout: 20_000 });
+    assert.match(await page.locator("[role=alert]").innerText(), expected);
+    await page.close();
+  }
+  said.push("clear messages when it cannot start");
   plain.close();
   return said.join(", ");
 };
