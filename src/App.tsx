@@ -64,6 +64,7 @@ export default function App() {
   const [saving, setSaving] = useState(false);
   const [recording, setRecording] = useState<number | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
+  const [isBlind, setIsBlind] = useState(false);
   const recorder = useRef<Recorder | null>(null);
   /** what the video writes under the picture */
   const caption = useRef("");
@@ -170,6 +171,7 @@ export default function App() {
         },
         onHeld: setHeld,
         onFirstPull: () => setHasPulled(true),
+        onBlind: setIsBlind,
         onFailed(message, output) {
           const why = whyItStopped(current.current!, message, output);
           fail(why.title, why.message, output);
@@ -431,9 +433,9 @@ export default function App() {
         )}
 
         <div className="pointer-events-none absolute inset-x-0 bottom-0 grid justify-items-center gap-2.5 px-4 pb-4">
-          {notice && (
+          {(notice ?? isBlind) && (
             <div role="alert" className="pointer-events-auto max-w-xl rounded-lg border border-line bg-paper px-3 py-2 text-sm">
-              {notice}
+              {notice ?? "The browser has taken the graphics card from this page, so there is no picture. The run goes on and can be saved; if the picture does not come back, reload the page."}
             </div>
           )}
           {phase.is === "running" && !hasPulled && <p className="mr-24 rounded-full bg-side/85 px-3 py-1 text-center text-sm text-muted sm:mr-0">Drag a molecule to pull it. Drag the background to turn the box.</p>}

@@ -1,6 +1,6 @@
 import { gzipSync } from "node:zlib";
-import { describe, expect, it } from "vitest";
-import { defaultThreads, reason, tooManyThreads, unzip } from "./engine";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { Command, defaultThreads, reason, tooManyThreads, unzip } from "./engine";
 import { FIELD, freshFields } from "./protocol";
 
 describe("defaultThreads", () => {
@@ -57,5 +57,34 @@ describe("freshFields", () => {
     expect(fields[FIELD.pulledAtom]).toBe(-1);
     expect(new Float32Array(fields.buffer)[FIELD.temperature]).toBe(-1);
     expect(fields[FIELD.paused]).toBe(0);
+  });
+});
+
+describe("Command", () => {
+  afterEach(() => vi.unstubAllGlobals());
+
+  it("ends with the error of a page that cannot show the run", async () => {
+    const terminate = vi.fn();
+    class Worker {
+      onmessage: ((event: { data: unknown }) => void) | null = null;
+      terminate = terminate;
+      postMessage() {
+        queueMicrotask(() => this.onmessage!({ data: { type: "start", run: {} } }));
+      }
+    }
+    const smallestModule = new Uint8Array([0, 0x61, 0x73, 0x6d, 1, 0, 0, 0]);
+    vi.stubGlobal("Worker", Worker);
+    vi.stubGlobal("document", { baseURI: "http://localhost/" });
+    vi.stubGlobal("crossOriginIsolated", true);
+    vi.stubGlobal("fetch", async () => new Response(smallestModule));
+    const command = new Command(["mdrun"], {}, {
+      events: {
+        onStart() {
+          throw new Error("this cannot be drawn");
+        },
+      },
+    });
+    await expect(command.done).rejects.toThrow("this cannot be drawn");
+    expect(terminate).toHaveBeenCalledOnce();
   });
 });

@@ -120,25 +120,55 @@ interface Picture {
   mistBuffer: WebGLFramebuffer;
 }
 
+/** The graphics card can be taken from the page at any time. What is to be drawn is kept here, and handed over again when it comes back. */
 export class Renderer {
   private readonly gl: GL;
-  private readonly programs;
+  private programs!: Record<"sphere" | "bond" | "shade" | "blur" | "compose" | "mist" | "line" | "finish", Program>;
   private picture: Picture | null = null;
-  private positions: WebGLTexture;
-  private looks: WebGLTexture;
+  private positions!: WebGLTexture;
+  private looks!: WebGLTexture;
   private rows = 0;
   private count = 0;
   private points = new Float32Array(0);
-  private readonly lists: Record<"solid" | "mist" | "bonds" | "frame" | "spring" | "extra" | "extraBonds", List>;
+  private lists!: Record<"solid" | "mist" | "bonds" | "frame" | "spring" | "extra" | "extraBonds", List>;
   private look: Look | null = null;
+  private extra: [atoms: Int32Array, bonds: Int32Array, bondRadius: number] = [new Int32Array(0), new Int32Array(0), 0];
   /** colors and radii as the graphics card has them; null when they have to be written anew */
   private texels: Float32Array | null = null;
   private texelsFor: Colors | null = null;
 
-  constructor(readonly canvas: HTMLCanvasElement | OffscreenCanvas) {
+  constructor(readonly canvas: HTMLCanvasElement) {
     const gl = canvas.getContext("webgl2", { alpha: false, antialias: false, depth: false, powerPreference: "high-performance" }) as GL | null;
     if (!gl) throw new Error("This browser gives the page no WebGL 2, which draws the molecules. Hardware acceleration may be switched off in its settings.");
     this.gl = gl;
+    // Whoever does not object to the loss never gets the card back
+    canvas.addEventListener("webglcontextlost", (event) => event.preventDefault());
+    canvas.addEventListener("webglcontextrestored", () => {
+      this.picture = null;
+      this.build();
+      const { look, extra } = this;
+      if (look) this.setLook(look);
+      this.setExtra(...extra);
+    });
+    this.build();
+  }
+
+  get isLost(): boolean {
+    return this.gl.isContextLost();
+  }
+
+  /** Everything on the graphics card that does not depend on the molecules. */
+  private build(): void {
+    try {
+      this.make();
+    } catch (error) {
+      // It may be taken away in the middle of this; then all of it is made again later
+      if (!this.isLost) throw error;
+    }
+  }
+
+  private make(): void {
+    const { gl } = this;
     this.programs = {
       sphere: new Program(gl, SPHERE_VERTEX, SPHERE_FRAGMENT),
       bond: new Program(gl, BOND_VERTEX, BOND_FRAGMENT),
@@ -193,18 +223,21 @@ export class Renderer {
     this.look = look;
     this.count = n;
     this.rows = Math.ceil((n + EXTRA) / TEXELS);
-    if (this.rows > gl.getParameter(gl.MAX_TEXTURE_SIZE)) throw new Error(`${n} atoms are too many for this graphics card`);
     this.points = new Float32Array(this.rows * TEXELS * 3);
+    this.setExtra(new Int32Array(0), new Int32Array(0), 0);
+    if (this.isLost) return;
+    if (this.rows > gl.getParameter(gl.MAX_TEXTURE_SIZE)) throw new Error(`${n} atoms are too many for this graphics card`);
     this.fill(this.lists.solid, look.solid, 1);
     this.fill(this.lists.mist, look.mist, 1);
     this.fill(this.lists.bonds, look.bonds, 2, look.bondRadii);
     this.fill(this.lists.frame, Int32Array.from(EDGES, (corner) => n + corner), 2);
     this.fill(this.lists.spring, Int32Array.from({ length: SPRING_BEADS }, (_, i) => n + 8 + i), 1);
-    this.setExtra(new Int32Array(0), new Int32Array(0), 0);
   }
 
   /** Atoms to draw as spheres for now, besides the look; their colors and radii in the look may have changed as well. */
   setExtra(atoms: Int32Array, bonds: Int32Array, bondRadius: number): void {
+    this.extra = [atoms, bonds, bondRadius];
+    if (this.isLost) return;
     this.fill(this.lists.extra, atoms, 1);
     this.fill(this.lists.extraBonds, bonds, 2, new Float32Array(bonds.length / 2).fill(bondRadius));
     this.texels = null;
@@ -220,7 +253,7 @@ export class Renderer {
     const { gl } = this;
     width = Math.max(1, Math.round(width));
     height = Math.max(1, Math.round(height));
-    if (this.picture?.width === width && this.picture.height === height) return;
+    if (this.isLost || (this.picture?.width === width && this.picture.height === height)) return;
     if (this.picture) this.free(this.picture);
     this.canvas.width = width;
     this.canvas.height = height;
@@ -296,7 +329,7 @@ export class Renderer {
 
   draw(scene: Scene): void {
     const { gl, picture, programs, look } = this;
-    if (!picture || !look || gl.isContextLost()) return;
+    if (!picture || !look || this.isLost) return;
     const { camera, colors, box, hasFrame, cloud, held, spring } = scene;
     this.placeExtras(scene);
     this.uploadLooks(colors, spring ? Math.hypot(...[0, 1, 2].map((d) => spring.to[d] - spring.from[d])) : 0);

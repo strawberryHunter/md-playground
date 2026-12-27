@@ -144,12 +144,17 @@ export class Command {
       worker.onerror = (event) => this.abandon(new Error(`The engine worker failed: ${!event.message || event.message.includes("[object") ? "a part of it could not be loaded" : event.message}`));
       worker.onmessage = (event: MessageEvent<FromWorker>) => {
         const message = event.data;
-        if (message.type === "frame") this.options.events?.onFrame?.(message.frame);
-        else if (message.type === "start") this.options.events?.onStart?.(message.run);
-        else if (message.type === "failed") this.abandon(new CommandError(reason(message.output) || message.message, message.output));
-        else {
-          end();
-          resolve(message);
+        try {
+          if (message.type === "frame") this.options.events?.onFrame?.(message.frame);
+          else if (message.type === "start") this.options.events?.onStart?.(message.run);
+          else if (message.type === "failed") this.abandon(new CommandError(reason(message.output) || message.message, message.output));
+          else {
+            end();
+            resolve(message);
+          }
+        } catch (error) {
+          // The page cannot show this run
+          this.abandon(error instanceof Error ? error : new Error(String(error)));
         }
       };
       const isMdrun = this.args[0] === "mdrun";

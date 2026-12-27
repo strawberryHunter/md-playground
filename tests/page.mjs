@@ -1,6 +1,6 @@
 /**
  * Uses the page as a person would: node tests/page.mjs [chromium|firefox|webkit|chrome] [part ...]
- * Parts: pull, heat, pause, save, record, scenes, protein, beads, system, wrong, phone, pages. Without a URL in $URL it serves dist/ itself (npm run build first).
+ * Parts: pull, heat, pause, save, record, scenes, card, protein, beads, system, wrong, phone, pages. Without a URL in $URL it serves dist/ itself (npm run build first).
  * The browsers come with `npx playwright-core install chromium firefox webkit`; chrome is the one that is installed.
  */
 import assert from "node:assert/strict";
@@ -71,21 +71,40 @@ async function findMolecule(page) {
   return assert.fail("there is no molecule under the pointer anywhere near the middle");
 }
 
-/** Whether the upper edge of the picture shows nothing but the background: then the box is not cut off. */
-async function isFreeAbove(page) {
+/** Red, green, blue and alpha of a part of the page. */
+async function colorsAt(page, ...part) {
   const picture = (await page.screenshot()).toString("base64");
-  return page.evaluate(async (data) => {
+  return page.evaluate(async ([data, part]) => {
     const image = new Image();
     image.src = `data:image/png;base64,${data}`;
     await image.decode();
     const canvas = Object.assign(document.createElement("canvas"), { width: image.width, height: image.height });
     const context = canvas.getContext("2d");
     context.drawImage(image, 0, 0);
-    const { x, width } = document.querySelector("main canvas").getBoundingClientRect();
-    // Not the fading edge on the left, not the thermometer on the right
-    const row = context.getImageData(x + 50, 3, width - 260, 1).data;
-    return row.every((value, i) => Math.abs(value - row[i % 4]) < 4);
-  }, picture);
+    return [...context.getImageData(...part).data];
+  }, [picture, part]);
+}
+
+/** Whether the upper edge of the picture shows nothing but the background: then the box is not cut off. */
+async function isFreeAbove(page) {
+  const { x, width } = await page.locator("main canvas").boundingBox();
+  // Not the fading edge on the left, not the thermometer on the right
+  const row = await colorsAt(page, x + 50, 3, width - 260, 1);
+  return row.every((value, i) => Math.abs(value - row[i % 4]) < 4);
+}
+
+/** Waits until beads fill the middle of the picture: they are colorful, the background and the water are pale. */
+async function drawn(page) {
+  const { x, y, width, height } = await page.locator("main canvas").boundingBox();
+  let share = 0;
+  for (let i = 0; i < 40; i++) {
+    const colors = await colorsAt(page, x + width / 2 - 50, y + height / 2 - 50, 100, 100);
+    share = 0;
+    for (let at = 0; at < colors.length; at += 4) if (Math.max(...colors.slice(at, at + 3)) - Math.min(...colors.slice(at, at + 3)) > 60) share += 1e-4;
+    if (share > 0.3) return;
+    await page.waitForTimeout(200);
+  }
+  assert.fail(`only ${Math.round(100 * share)} % of the middle of the picture is beads`);
 }
 
 const tests = {
@@ -203,6 +222,34 @@ const tests = {
     await page.waitForFunction(() => document.querySelector("aside [aria-current]").textContent === "Water walks into a nanotube");
     await end();
     return seen.join(", ");
+  },
+  /** The graphics card can be taken from the page: a driver is reset, a laptop wakes up, a phone shows another app. */
+  async card() {
+    const prepare = (page) =>
+      page.addInitScript(() => {
+        const real = HTMLCanvasElement.prototype.getContext;
+        HTMLCanvasElement.prototype.getContext = function (kind, ...options) {
+          const context = real.call(this, kind, ...options);
+          if (kind === "webgl2" && !globalThis.card) {
+            // At once, before the first molecules
+            globalThis.card = context.getExtension("WEBGL_lose_context");
+            globalThis.card.loseContext();
+            setTimeout(() => globalThis.card.restoreContext(), 1500);
+          }
+          return context;
+        };
+      });
+    const { page, time, end } = await open("membrane", { prepare });
+    await drawn(page);
+    await page.evaluate(() => globalThis.card.loseContext());
+    const before = await time();
+    await page.getByRole("alert").filter({ hasText: "graphics card" }).waitFor({ timeout: 15_000 });
+    assert.ok((await time()) > before, "the run stopped");
+    await page.evaluate(() => globalThis.card.restoreContext());
+    await drawn(page);
+    assert.equal(await page.getByRole("alert").count(), 0);
+    await end();
+    return "taken away at the start and later, and the picture came back";
   },
   async protein() {
     const prepare = (page) => page.route("https://files.rcsb.org/download/1CRN.pdb", (route) => route.fulfill({ path: given("1CRN.pdb"), headers: { "access-control-allow-origin": "*" } }));

@@ -58,6 +58,8 @@ export interface Listener {
   /** what is under the pointer or on the spring; force in pN */
   onHeld(held: { name: string; force: number | null; x: number; y: number } | null): void;
   onFirstPull(): void;
+  /** the graphics card has been away for a while, or is back */
+  onBlind(isBlind: boolean): void;
   onFailed(message: string, output: string): void;
 }
 
@@ -107,6 +109,9 @@ export class Stage {
   private sharpness = 1;
   private slowFrames = 0;
   private lastDraw = 0;
+  /** since when there has been no graphics card; 0: there is one */
+  private lostAt = 0;
+  private isBlind = false;
   private readonly stopListening = new AbortController();
   /** called after every picture; for recording */
   afterDraw: (() => void) | null = null;
@@ -305,6 +310,10 @@ export class Stage {
   // ---- drawing
 
   private draw(now: number): void {
+    // A card that was reset is usually back at once
+    this.lostAt = this.renderer.isLost ? this.lostAt || now : 0;
+    const isBlind = this.lostAt > 0 && now - this.lostAt > 3000;
+    if (isBlind !== this.isBlind) this.listener.onBlind((this.isBlind = isBlind));
     const { canvas, camera, figure, box } = this;
     const width = canvas.clientWidth;
     const height = canvas.clientHeight;
