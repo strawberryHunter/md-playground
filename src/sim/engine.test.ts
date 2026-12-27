@@ -4,12 +4,12 @@ import { Command, defaultThreads, reason, tooManyThreads, unzip } from "./engine
 import { FIELD, freshFields } from "./protocol";
 
 describe("defaultThreads", () => {
-  it("leaves one core for the page and takes four at most for a small box", () => {
-    expect([1, 2, 4, 14].map((cores) => defaultThreads(cores, true, 2816))).toEqual([1, 1, 3, 4]);
+  it("takes four for a small box, and fewer where there are fewer cores", () => {
+    expect([1, 2, 3, 4, 8, 14].map((cores) => defaultThreads(cores, true, 2816))).toEqual([1, 1, 2, 4, 4, 4]);
   });
-  it("takes more for a large one where there are enough", () => {
-    expect([5917, 9709, 18_889, 90_000].map((atoms) => defaultThreads(14, true, atoms))).toEqual([4, 6, 8, 8]);
-    expect([2, 4, 8].map((cores) => defaultThreads(cores, true, 90_000))).toEqual([1, 3, 6]);
+  it("takes more for a large one, up to half of the cores", () => {
+    expect([5917, 9709, 18_889, 90_000].map((atoms) => defaultThreads(16, true, atoms))).toEqual([4, 6, 8, 8]);
+    expect([2, 4, 8, 14].map((cores) => defaultThreads(cores, true, 90_000))).toEqual([1, 4, 4, 7]);
   });
   it("is 0, the build without threads, without shared memory", () => expect(defaultThreads(14, false, 90_000)).toBe(0));
 });

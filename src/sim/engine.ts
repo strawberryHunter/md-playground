@@ -9,11 +9,15 @@ export const canShareMemory = (): boolean => globalThis.crossOriginIsolated === 
 /** Without threads the engine has to pause in the middle of a step to hear the page: JavaScript Promise Integration. */
 export const canSuspend = (): boolean => typeof WebAssembly === "object" && "Suspending" in WebAssembly;
 
-/** Four threads were the fastest for 3,000 to 6,000 atoms, where more only wait for each other; six for 10,000 and eight for 19,000. */
+/**
+ * Four threads were the fastest for 3,000 to 6,000 atoms, where more only wait for each other; six for 10,000 and eight
+ * for 19,000. But no more than half of the cores: the other half is slower ones, or not real ones, and the threads on
+ * those hold up all others.
+ */
 export function defaultThreads(cores: number, shared: boolean, atoms: number): number {
   if (!shared) return 0;
-  const few = Math.max(1, Math.min(4, cores - 1));
-  return Math.max(few, Math.min(2 * Math.round(atoms / 3200), 8, cores - 2));
+  if (cores < 4) return Math.max(1, cores - 1);
+  return Math.max(4, Math.min(2 * Math.round(atoms / 3200), 8, Math.floor(cores / 2)));
 }
 
 /** The engine is stored gzipped, because not every server compresses WebAssembly. */

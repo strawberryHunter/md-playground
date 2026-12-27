@@ -105,8 +105,34 @@ index 2ad9968..60498cd 100644
  	{
  	  return FALSE;
  	}
+diff --git a/src/external/thread_mpi/include/thread_mpi/event.h b/src/external/thread_mpi/include/thread_mpi/event.h
+index 058e3a8..57aad75 100644
+--- a/src/external/thread_mpi/include/thread_mpi/event.h
++++ b/src/external/thread_mpi/include/thread_mpi/event.h
+@@ -34,6 +34,7 @@
+    be called official thread_mpi. Details are found in the README & COPYING
+    files.
+  */
++/* Changed in December 2026 for a build that runs in web browsers (WebAssembly); not an official GROMACS file. */
+ 
+ #ifndef TMPI_EVENT_H_
+ #define TMPI_EVENT_H_
+@@ -99,6 +100,13 @@ int tMPI_Event_wait(tMPI_Event *ev);
+     \param ev  The event to signal. */
+ TMPI_EXPORT
+ void tMPI_Event_signal(tMPI_Event *ev);
++#elif defined(__EMSCRIPTEN_PTHREADS__)
++#define tMPI_Event_signal(ev) \
++    { \
++        tMPI_Atomic_memory_barrier_rel(); \
++        tMPI_Atomic_fetch_add( &((ev)->sync), 1); \
++        tMPI_Wasm_wake( &((ev)->sync.value), &((ev)->sleepers)); \
++    }
+ #else
+ #define tMPI_Event_signal(ev) \
+     { \
 diff --git a/src/external/thread_mpi/include/thread_mpi/wait.h b/src/external/thread_mpi/include/thread_mpi/wait.h
-index ae29422..2936830 100644
+index ae29422..68442c6 100644
 --- a/src/external/thread_mpi/include/thread_mpi/wait.h
 +++ b/src/external/thread_mpi/include/thread_mpi/wait.h
 @@ -34,6 +34,7 @@
@@ -117,40 +143,58 @@ index ae29422..2936830 100644
  
  
  #ifndef TMPI_WAIT_H_
-@@ -102,7 +103,31 @@
- #define TMPI_YIELD_WAIT_DATA_INIT(data)
+@@ -94,6 +95,49 @@
+ #endif
  
- /* the waiting macro */
-+#if defined(__EMSCRIPTEN_PTHREADS__)
+ 
++#elif defined(__EMSCRIPTEN_PTHREADS__)
++
++#include <limits.h>
++
 +#include <emscripten/threading.h>
-+/* In WebAssembly a thread that writes to a file asks the main thread to do
-+   the writing and sleeps until that is done. A main thread that only spins
-+   here would never do it, and both would wait for ever.
-+   A browser has to share the processor with everything else on the computer,
-+   and a thread cannot give way there: after a long wait (some 0.1 ms) it
-+   sleeps, or it could keep the very thread it waits for from running. */
-+static inline void tMPI_Wasm_wait(int *spins)
++
++#include "atomic.h"
++
++/* A thread in a browser cannot give way to another one, and has to share the
++   processor with everything else on the computer: while it spins it may keep
++   the very thread it waits for from running. After a long wait (some 0.1 ms)
++   it therefore sleeps until the value that it waits for changes, and whoever
++   changes that value wakes it. Many short sleeps would not do instead, because
++   Windows rounds them up to as much as 16 ms.
++   A thread that writes to a file asks the main thread to do the writing; the
++   main thread is woken for that as well, by Emscripten. */
++
++/* the number of threads that sleep */
++#define TMPI_YIELD_WAIT_DATA  tMPI_Atomic_t sleepers;
++#define TMPI_YIELD_WAIT_DATA_INIT(data) { tMPI_Atomic_set(&((data)->sleepers), 0); }
++
++/* Waits for a moment, or sleeps until *address is no longer what was seen
++   there. Counts in "spins", which has to be 0 when a wait begins. */
++static inline void tMPI_Wasm_wait(volatile void *address, int seen, tMPI_Atomic_t *sleepers, int *spins)
 +{
 +    tMPI_Atomic_memory_barrier();
-+    if (emscripten_is_main_runtime_thread())
-+    {
-+        emscripten_main_thread_process_queued_calls();
-+    }
 +    if (++*spins > 10000)
 +    {
-+        emscripten_thread_sleep(0.05);
++        tMPI_Atomic_fetch_add(sleepers, 1);
++        emscripten_futex_wait(address, seen, 1000);
++        tMPI_Atomic_fetch_add(sleepers, -1);
 +    }
 +}
-+/* Needs a counter "spins" where it is used, which starts at 0 for every wait */
-+#define TMPI_YIELD_WAIT(data)  tMPI_Wasm_wait(&spins)
-+#else
- #define TMPI_YIELD_WAIT(data)  tMPI_Atomic_memory_barrier()
-+#endif
++
++/* Has to follow every change of a value that others wait for. */
++static inline void tMPI_Wasm_wake(volatile void *address, tMPI_Atomic_t *sleepers)
++{
++    if (__atomic_load_n(&(sleepers->value), __ATOMIC_SEQ_CST) > 0)
++    {
++        emscripten_futex_wake(address, INT_MAX);
++    }
++}
++
+ #else /* !TMPI_WAIT_FOR_NO_ONE */
  
- 
- #endif /* !TMPI_WAIT_FOR_NO_ONE */
+ /* the data associated with waiting. */
 diff --git a/src/external/thread_mpi/src/barrier.cpp b/src/external/thread_mpi/src/barrier.cpp
-index e1c5279..7e15520 100644
+index e1c5279..c840f9e 100644
 --- a/src/external/thread_mpi/src/barrier.cpp
 +++ b/src/external/thread_mpi/src/barrier.cpp
 @@ -34,6 +34,7 @@
@@ -161,7 +205,17 @@ index e1c5279..7e15520 100644
  
  #ifdef HAVE_TMPI_CONFIG_H
  #include "tmpi_config.h"
-@@ -99,6 +100,9 @@ int tMPI_Barrier_wait(tMPI_Barrier_t *barrier)
+@@ -89,6 +90,9 @@ int tMPI_Barrier_wait(tMPI_Barrier_t *barrier)
+         tMPI_Atomic_memory_barrier();
+         tMPI_Atomic_set(&(barrier->count), barrier->threshold);
+         tMPI_Atomic_fetch_add(&(barrier->cycle), 1);
++#ifdef __EMSCRIPTEN_PTHREADS__
++        tMPI_Wasm_wake(&(barrier->cycle.value), &(barrier->sleepers));
++#endif
+ 
+         status = -1;
+     }
+@@ -99,10 +103,17 @@ int tMPI_Barrier_wait(tMPI_Barrier_t *barrier)
           * volatile pointer cast to make sure the compiler
           * doesn't try to be smart and cache the contents.
           */
@@ -171,8 +225,16 @@ index e1c5279..7e15520 100644
          do
          {
              /*tMPI_Atomic_memory_barrier();*/
++#ifdef __EMSCRIPTEN_PTHREADS__
++            tMPI_Wasm_wait(&(barrier->cycle.value), cycle, &(barrier->sleepers), &spins);
++#else
+             TMPI_YIELD_WAIT(barrier);
++#endif
+         }
+         while (tMPI_Atomic_get( &(barrier->cycle) ) == cycle);
+         tMPI_Atomic_memory_barrier();
 diff --git a/src/external/thread_mpi/src/event.cpp b/src/external/thread_mpi/src/event.cpp
-index 7d7bb1e..73af84f 100644
+index 7d7bb1e..f579162 100644
 --- a/src/external/thread_mpi/src/event.cpp
 +++ b/src/external/thread_mpi/src/event.cpp
 @@ -34,6 +34,7 @@
@@ -183,18 +245,41 @@ index 7d7bb1e..73af84f 100644
  
  #ifdef HAVE_TMPI_CONFIG_H
  #include "tmpi_config.h"
-@@ -65,6 +66,9 @@ void tMPI_Event_destroy(tMPI_Event *ev)
+@@ -54,6 +55,9 @@ void tMPI_Event_init(tMPI_Event *ev)
+ {
+     tMPI_Atomic_set(&(ev->sync), 0);
+     ev->last_sync = 0;
++#ifdef __EMSCRIPTEN_PTHREADS__
++    TMPI_YIELD_WAIT_DATA_INIT(ev);
++#endif
+ }
+ 
+ void tMPI_Event_destroy(tMPI_Event *ev)
+@@ -65,6 +69,14 @@ void tMPI_Event_destroy(tMPI_Event *ev)
  int tMPI_Event_wait(tMPI_Event *ev)
  {
      int ret;
 +#ifdef __EMSCRIPTEN_PTHREADS__
++    int seen;
 +    int spins = 0;
-+#endif
++    while ( ((seen = tMPI_Atomic_get(&(ev->sync))) - (ev->last_sync)) <= 0)
++    {
++        tMPI_Wasm_wait(&(ev->sync.value), seen, &(ev->sleepers), &spins);
++    }
++#else
      /* for most OSes yielding waits result in much better performance
         (by an order of magnitude) than using the OS-provided wait functions
         such as pthread_cond_wait(). That's why we do a busy-wait loop here.*/
+@@ -72,6 +84,7 @@ int tMPI_Event_wait(tMPI_Event *ev)
+     {
+         TMPI_YIELD_WAIT(ev);
+     }
++#endif
+     tMPI_Atomic_memory_barrier_acq();
+     ret = tMPI_Atomic_get(&(ev->sync)) - (ev->last_sync);
+     return ret;
 diff --git a/src/external/thread_mpi/src/lock.cpp b/src/external/thread_mpi/src/lock.cpp
-index a0c5167..a7d647e 100644
+index a0c5167..5e01889 100644
 --- a/src/external/thread_mpi/src/lock.cpp
 +++ b/src/external/thread_mpi/src/lock.cpp
 @@ -34,6 +34,7 @@
@@ -205,7 +290,7 @@ index a0c5167..a7d647e 100644
  
  #ifdef HAVE_TMPI_CONFIG_H
  #include "tmpi_config.h"
-@@ -66,6 +67,9 @@ void tMPI_Lock_init(tMPI_Lock_t *lock)
+@@ -66,9 +67,16 @@ void tMPI_Lock_init(tMPI_Lock_t *lock)
  
  void tMPI_Lock_lock(tMPI_Lock_t *lock)
  {
@@ -214,7 +299,24 @@ index a0c5167..a7d647e 100644
 +#endif
      while (tMPI_Spinlock_trylock(&(lock->lock)))
      {
++#ifdef __EMSCRIPTEN_PTHREADS__
++        tMPI_Wasm_wait(&(lock->lock.lock), 1, &(lock->sleepers), &spins);
++#else
          TMPI_YIELD_WAIT(lock);
++#endif
+     }
+ }
+ 
+@@ -76,6 +84,9 @@ void tMPI_Lock_lock(tMPI_Lock_t *lock)
+ void tMPI_Lock_unlock(tMPI_Lock_t *lock)
+ {
+     tMPI_Spinlock_unlock(&(lock->lock));
++#ifdef __EMSCRIPTEN_PTHREADS__
++    tMPI_Wasm_wake(&(lock->lock.lock), &(lock->sleepers));
++#endif
+ }
+ 
+ int tMPI_Lock_trylock(tMPI_Lock_t *lock)
 diff --git a/src/gromacs/imd/live.cpp b/src/gromacs/imd/live.cpp
 new file mode 100644
 index 0000000..5453d15
