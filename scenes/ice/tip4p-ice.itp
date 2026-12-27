@@ -1,0 +1,36 @@
+; TIP4P/Ice, which melts at 270 K: J. L. F. Abascal, E. Sanz, R. Garcia Fernandez, C. Vega, J. Chem. Phys. 122, 234511 (2005)
+[ defaults ]
+; nbfunc  comb-rule
+  1       2
+
+[ atomtypes ]
+; name  at.num   mass     charge   ptype  sigma (nm)  epsilon (kJ/mol)
+  OW    8        15.9994  0.0      A      0.31668     0.88218
+  HW    1         1.0080  0.0      A      0.0         0.0
+  MW    0         0.0     0.0      D      0.0         0.0
+
+[ moleculetype ]
+; name  nrexcl
+  SOL   2
+
+[ atoms ]
+; nr type resnr residue atom cgnr charge
+  1  OW   1     SOL     OW   1     0.0
+  2  HW   1     SOL     HW1  1     0.5897
+  3  HW   1     SOL     HW2  1     0.5897
+  4  MW   1     SOL     MW   1    -1.1794
+
+[ settles ]
+; O  funct  dOH (nm)  dHH (nm)
+  1  1      0.09572   0.15139
+
+[ virtual_sites3 ]
+; the charge sits 0.01577 nm from the oxygen
+; site from      funct  a            b
+  4    1 2 3     1      0.13458      0.13458
+
+[ exclusions ]
+1 2 3 4
+2 1 3 4
+3 1 2 4
+4 1 2 3

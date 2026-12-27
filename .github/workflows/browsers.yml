@@ -1,0 +1,47 @@
+name: Browsers on three systems
+
+# Uses the page as a person would, in the browsers of Windows, Linux and macOS. By hand, and for every version.
+
+on:
+  workflow_dispatch:
+  push:
+    tags: ["v*"]
+
+permissions:
+  contents: read
+
+jobs:
+  use:
+    name: ${{ matrix.browser }} on ${{ matrix.system }}
+    strategy:
+      fail-fast: false
+      matrix:
+        system: [windows, ubuntu, macos]
+        browser: [chrome, firefox, webkit]
+    runs-on: ${{ matrix.system }}-latest
+    timeout-minutes: 30
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - run: npm test
+      - run: npm run build
+      - if: matrix.browser != 'chrome' # it is on the machine
+        run: npx playwright-core install --with-deps ${{ matrix.browser }}
+      # Not the recording, which is checked with ffprobe
+      - run: |
+          mkdir pictures
+          node tests/page.mjs ${{ matrix.browser }} pull heat pause save scenes protein beads system wrong phone pages
+        env:
+          OUT: pictures
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: ${{ matrix.system }}-${{ matrix.browser }}
+          path: pictures

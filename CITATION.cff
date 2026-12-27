@@ -1,0 +1,24 @@
+cff-version: 1.2.0
+title: "MD Playground: interactive molecular dynamics with GROMACS in the browser"
+message: "If you use MD Playground in your work, please cite it, and cite GROMACS and the force field you ran with; THIRD_PARTY.md lists the papers."
+type: software
+authors:
+  - name: "strawberryHunter"
+license: MIT
+version: "0.1.0"
+date-released: "2026-12-28"
+repository-code: "https://github.com/strawberryHunter/md-playground"
+url: "https://strawberryhunter.github.io/md-playground/"
+abstract: >-
+  MD Playground runs GROMACS 2026.4, compiled to WebAssembly, in a web page. Coarse-grained (Martini 3) and
+  all-atom (Amber ff14SB, TIP4P/Ice) simulations start at once, can be pulled with the pointer and heated with a
+  thermometer while they run, and can be saved and continued with an ordinary GROMACS. Proteins are prepared in the
+  page from a PDB code or file; Martini 3 models of small molecules are placed in water or next to a membrane.
+keywords:
+  - molecular dynamics
+  - GROMACS
+  - WebAssembly
+  - Martini 3
+  - coarse-grained
+  - all-atom
+  - interactive simulation

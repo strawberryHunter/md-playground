@@ -1,0 +1,25 @@
+; 300 ps of TIP3P water at 300 K and 1 bar, with the cutoffs of the scenes with atoms
+integrator      = md
+dt              = 0.002      ; ps
+nsteps          = 150000
+nstlog          = 5000
+nstenergy       = 100
+nstcalcenergy   = 20
+constraints     = h-bonds
+coulombtype     = PME
+rcoulomb        = 0.9        ; nm
+rvdw            = 0.9        ; nm
+fourierspacing  = 0.12       ; nm
+DispCorr        = EnerPres
+tcoupl          = v-rescale
+tc-grps         = System
+tau_t           = 0.5        ; ps
+ref_t           = 300        ; K
+pcoupl          = C-rescale
+tau_p           = 2          ; ps
+compressibility = 4.5e-5     ; 1/bar
+ref_p           = 1          ; bar
+gen_vel         = yes
+gen_temp        = 300        ; K
+gen_seed        = 7
+ld_seed         = 7

@@ -1,0 +1,7 @@
+; pushes atoms that lie on each other apart
+integrator      = steep
+nsteps          = 500
+emtol           = 200        ; kJ/mol/nm
+coulombtype     = PME
+rcoulomb        = 0.9        ; nm
+rvdw            = 0.9        ; nm

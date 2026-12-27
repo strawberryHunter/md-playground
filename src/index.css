@@ -1,0 +1,60 @@
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+/* The same colors as Barback, plus the red in the thermometer. */
+:root {
+  --paper: 255 255 255;
+  --side: 243 245 241;
+  --raised: 234 238 231;
+  --line: 221 226 218;
+  --ink: 27 33 26;
+  --muted: 96 106 94;
+  --accent: 86 104 28;
+  --on-accent: 255 255 255;
+  --warn: 168 84 0;
+  --mercury: 209 62 50;
+  color-scheme: light;
+}
+
+.dark {
+  --paper: 28 32 27;
+  --side: 22 25 21;
+  --raised: 41 47 39;
+  --line: 54 61 51;
+  --ink: 236 240 232;
+  --muted: 160 170 156;
+  --accent: 184 204 110;
+  --on-accent: 23 28 16;
+  --warn: 226 150 70;
+  --mercury: 238 98 84;
+  color-scheme: dark;
+}
+
+html,
+body,
+#root {
+  height: 100%;
+}
+
+body {
+  background: rgb(var(--side));
+  color: rgb(var(--ink));
+  font-family: "Atkinson Hyperlegible Next Variable", system-ui, sans-serif;
+  -webkit-font-smoothing: antialiased;
+  overscroll-behavior: none;
+}
+
+/* Numbers that change keep their place. */
+.nums {
+  font-variant-numeric: tabular-nums;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    transition-duration: 0.01ms !important;
+  }
+}

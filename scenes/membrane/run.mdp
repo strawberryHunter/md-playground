@@ -1,0 +1,27 @@
+; Martini 3 with its usual settings (new-RF)
+integrator      = md
+dt              = 0.020      ; ps
+nsteps          = -1         ; until you stop it
+nstxout-compressed = 5000    ; every 100 ps
+nstlog          = 5000
+nstenergy       = 5000
+nstcalcenergy   = 100
+nstlist         = 20
+coulombtype     = reaction-field
+rcoulomb        = 1.1        ; nm
+epsilon_r       = 15
+epsilon_rf      = 0
+vdw-modifier    = Potential-shift-verlet
+rvdw            = 1.1        ; nm
+tcoupl          = v-rescale
+tc-grps         = System
+tau_t           = 1.0        ; ps
+ref_t           = 325        ; K
+pcoupl          = C-rescale
+pcoupltype      = isotropic
+tau_p           = 12         ; ps
+compressibility = 3e-4       ; 1/bar
+ref_p           = 1          ; bar
+gen_vel         = yes
+gen_temp        = 325
+gen_seed        = 7

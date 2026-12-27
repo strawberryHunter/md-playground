@@ -1,0 +1,11 @@
+; pushes beads that lie on each other apart
+integrator      = steep
+nsteps          = 1000
+emtol           = 100        ; kJ/mol/nm
+emstep          = 0.01       ; nm
+coulombtype     = reaction-field
+rcoulomb        = 1.1        ; nm
+epsilon_r       = 15
+epsilon_rf      = 0
+vdw-modifier    = Potential-shift-verlet
+rvdw            = 1.1        ; nm

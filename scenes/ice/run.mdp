@@ -1,0 +1,21 @@
+; ice with two free surfaces, below its melting point (270 K for TIP4P/Ice)
+integrator      = md
+dt              = 0.002      ; ps
+nsteps          = -1         ; until you stop it
+nstxout-compressed = 1000
+nstlog          = 1000
+nstenergy       = 1000
+nstcalcenergy   = 20
+constraints     = h-bonds
+coulombtype     = PME
+rcoulomb        = 0.9        ; nm
+rvdw            = 0.9        ; nm
+fourierspacing  = 0.12       ; nm
+DispCorr        = no
+tcoupl          = v-rescale
+tc-grps         = System
+tau_t           = 0.2
+ref_t           = 240
+gen_vel         = yes
+gen_temp        = 240
+gen_seed        = 7

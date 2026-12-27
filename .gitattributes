@@ -1,0 +1,10 @@
+# The same line ends everywhere: the scenes are read as text by the page and by the tests
+* text=auto eol=lf
+*.gz binary
+*.zip binary
+*.tpr binary
+*.png binary
+*.patch -text
+# Not written for this page, so not counted as its code
+public/engine/** linguist-vendored
+public/forcefields/** linguist-vendored

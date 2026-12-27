@@ -1,0 +1,1076 @@
+diff --git a/src/external/rpc_xdr/xdr.cpp b/src/external/rpc_xdr/xdr.cpp
+index 7447d54..3f8fec6 100644
+--- a/src/external/rpc_xdr/xdr.cpp
++++ b/src/external/rpc_xdr/xdr.cpp
+@@ -34,6 +34,7 @@
+  * most common data items.  See xdr.h for more info on the interface to
+  * xdr.
+  */
++/* Changed in December 2026 for a build that runs in web browsers (WebAssembly); not an official GROMACS file. */
+ 
+ /* This file has been modified in the GROMACS distribution by, e.g.:
+  * - removing macros such as:
+@@ -66,6 +67,11 @@
+ #define XDR_FALSE	((long) 0)
+ #define XDR_TRUE	((long) 1)
+ #define LASTUNSIGNED	((unsigned int) 0-1)
++#ifdef __EMSCRIPTEN__
++#define XDR_LAST_ARGUMENT
++#else
++#define XDR_LAST_ARGUMENT , LASTUNSIGNED
++#endif
+ 
+ /*
+  * for unit alignment
+@@ -551,14 +557,14 @@ xdr_union (XDR *xdrs,
+   for (; choices->proc != NULL_xdrproc_t; choices++)
+     {
+       if (choices->value == dscm)
+-	return (*(choices->proc)) (xdrs, unp, LASTUNSIGNED);
++	return (*(choices->proc)) (xdrs, unp XDR_LAST_ARGUMENT);
+     }
+ 
+   /*
+    * no match - execute the default xdr routine if there is one
+    */
+   return ((dfault == NULL_xdrproc_t) ? FALSE :
+-	  (*dfault) (xdrs, unp, LASTUNSIGNED));
++	  (*dfault) (xdrs, unp XDR_LAST_ARGUMENT));
+ }
+ 
+ 
+diff --git a/src/external/rpc_xdr/xdr.h b/src/external/rpc_xdr/xdr.h
+index 3542452..ba02d11 100644
+--- a/src/external/rpc_xdr/xdr.h
++++ b/src/external/rpc_xdr/xdr.h
+@@ -30,6 +30,7 @@
+  *   NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE
+  *   OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
+  */
++/* Changed in December 2026 for a build that runs in web browsers (WebAssembly); not an official GROMACS file. */
+ 
+ /* This file has been modified in the GROMACS distribution by, e.g.:
+  * - removing the __THROW macro attribute from declarations.
+@@ -157,7 +158,11 @@ struct XDR
+  * allocate dynamic storage of the appropriate size and return it.
+  * bool_t       (*xdrproc_t)(XDR *, caddr_t *);
+  */
++#ifdef __EMSCRIPTEN__ // WebAssembly checks signatures: a variadic pointer cannot call a plain function
++typedef bool_t (*xdrproc_t) (XDR *, void *);
++#else
+ typedef bool_t (*xdrproc_t) (XDR *, void *,...);
++#endif
+ 
+ 
+ /*
+diff --git a/src/external/rpc_xdr/xdr_array.cpp b/src/external/rpc_xdr/xdr_array.cpp
+index 2ad9968..60498cd 100644
+--- a/src/external/rpc_xdr/xdr_array.cpp
++++ b/src/external/rpc_xdr/xdr_array.cpp
+@@ -33,6 +33,7 @@
+  * These are the "non-trivial" xdr primitives used to serialize and
+  * de-serialize arrays.  See xdr.h for more info on the interface to xdr.
+  */
++/* Changed in December 2026 for a build that runs in web browsers (WebAssembly); not an official GROMACS file. */
+ 
+ /* This file has been modified in the GROMACS distribution by, e.g.:
+  * - removing macros such as:
+@@ -56,6 +57,11 @@
+ #include <limits.h>
+ 
+ #define LASTUNSIGNED	((unsigned int)0-1)
++#ifdef __EMSCRIPTEN__
++#define XDR_LAST_ARGUMENT
++#else
++#define XDR_LAST_ARGUMENT , LASTUNSIGNED
++#endif
+ 
+ 
+ /*
+@@ -127,7 +133,7 @@ xdr_array (XDR *xdrs,
+    */
+   for (i = 0; (i < c) && stat; i++)
+     {
+-      stat = (*elproc) (xdrs, target, LASTUNSIGNED);
++      stat = (*elproc) (xdrs, target XDR_LAST_ARGUMENT);
+       target += elsize;
+     }
+ 
+@@ -162,7 +168,7 @@ xdr_vector (XDR *xdrs, char *basep, unsigned int nelem, unsigned int elemsize,
+   elptr = basep;
+   for (i = 0; i < nelem; i++)
+     {
+-      if (!(*xdr_elem) (xdrs, elptr, LASTUNSIGNED))
++      if (!(*xdr_elem) (xdrs, elptr XDR_LAST_ARGUMENT))
+ 	{
+ 	  return FALSE;
+ 	}
+diff --git a/src/external/thread_mpi/include/thread_mpi/wait.h b/src/external/thread_mpi/include/thread_mpi/wait.h
+index ae29422..2936830 100644
+--- a/src/external/thread_mpi/include/thread_mpi/wait.h
++++ b/src/external/thread_mpi/include/thread_mpi/wait.h
+@@ -34,6 +34,7 @@
+    be called official thread_mpi. Details are found in the README & COPYING
+    files.
+  */
++/* Changed in December 2026 for a build that runs in web browsers (WebAssembly); not an official GROMACS file. */
+ 
+ 
+ #ifndef TMPI_WAIT_H_
+@@ -102,7 +103,31 @@
+ #define TMPI_YIELD_WAIT_DATA_INIT(data)
+ 
+ /* the waiting macro */
++#if defined(__EMSCRIPTEN_PTHREADS__)
++#include <emscripten/threading.h>
++/* In WebAssembly a thread that writes to a file asks the main thread to do
++   the writing and sleeps until that is done. A main thread that only spins
++   here would never do it, and both would wait for ever.
++   A browser has to share the processor with everything else on the computer,
++   and a thread cannot give way there: after a long wait (some 0.1 ms) it
++   sleeps, or it could keep the very thread it waits for from running. */
++static inline void tMPI_Wasm_wait(int *spins)
++{
++    tMPI_Atomic_memory_barrier();
++    if (emscripten_is_main_runtime_thread())
++    {
++        emscripten_main_thread_process_queued_calls();
++    }
++    if (++*spins > 10000)
++    {
++        emscripten_thread_sleep(0.05);
++    }
++}
++/* Needs a counter "spins" where it is used, which starts at 0 for every wait */
++#define TMPI_YIELD_WAIT(data)  tMPI_Wasm_wait(&spins)
++#else
+ #define TMPI_YIELD_WAIT(data)  tMPI_Atomic_memory_barrier()
++#endif
+ 
+ 
+ #endif /* !TMPI_WAIT_FOR_NO_ONE */
+diff --git a/src/external/thread_mpi/src/barrier.cpp b/src/external/thread_mpi/src/barrier.cpp
+index e1c5279..7e15520 100644
+--- a/src/external/thread_mpi/src/barrier.cpp
++++ b/src/external/thread_mpi/src/barrier.cpp
+@@ -34,6 +34,7 @@
+    be called official thread_mpi. Details are found in the README & COPYING
+    files.
+  */
++/* Changed in December 2026 for a build that runs in web browsers (WebAssembly); not an official GROMACS file. */
+ 
+ #ifdef HAVE_TMPI_CONFIG_H
+ #include "tmpi_config.h"
+@@ -99,6 +100,9 @@ int tMPI_Barrier_wait(tMPI_Barrier_t *barrier)
+          * volatile pointer cast to make sure the compiler
+          * doesn't try to be smart and cache the contents.
+          */
++#ifdef __EMSCRIPTEN_PTHREADS__
++        int spins = 0;
++#endif
+         do
+         {
+             /*tMPI_Atomic_memory_barrier();*/
+diff --git a/src/external/thread_mpi/src/event.cpp b/src/external/thread_mpi/src/event.cpp
+index 7d7bb1e..73af84f 100644
+--- a/src/external/thread_mpi/src/event.cpp
++++ b/src/external/thread_mpi/src/event.cpp
+@@ -34,6 +34,7 @@
+    be called official thread_mpi. Details are found in the README & COPYING
+    files.
+  */
++/* Changed in December 2026 for a build that runs in web browsers (WebAssembly); not an official GROMACS file. */
+ 
+ #ifdef HAVE_TMPI_CONFIG_H
+ #include "tmpi_config.h"
+@@ -65,6 +66,9 @@ void tMPI_Event_destroy(tMPI_Event *ev)
+ int tMPI_Event_wait(tMPI_Event *ev)
+ {
+     int ret;
++#ifdef __EMSCRIPTEN_PTHREADS__
++    int spins = 0;
++#endif
+     /* for most OSes yielding waits result in much better performance
+        (by an order of magnitude) than using the OS-provided wait functions
+        such as pthread_cond_wait(). That's why we do a busy-wait loop here.*/
+diff --git a/src/external/thread_mpi/src/lock.cpp b/src/external/thread_mpi/src/lock.cpp
+index a0c5167..a7d647e 100644
+--- a/src/external/thread_mpi/src/lock.cpp
++++ b/src/external/thread_mpi/src/lock.cpp
+@@ -34,6 +34,7 @@
+    be called official thread_mpi. Details are found in the README & COPYING
+    files.
+  */
++/* Changed in December 2026 for a build that runs in web browsers (WebAssembly); not an official GROMACS file. */
+ 
+ #ifdef HAVE_TMPI_CONFIG_H
+ #include "tmpi_config.h"
+@@ -66,6 +67,9 @@ void tMPI_Lock_init(tMPI_Lock_t *lock)
+ 
+ void tMPI_Lock_lock(tMPI_Lock_t *lock)
+ {
++#ifdef __EMSCRIPTEN_PTHREADS__
++    int spins = 0;
++#endif
+     while (tMPI_Spinlock_trylock(&(lock->lock)))
+     {
+         TMPI_YIELD_WAIT(lock);
+diff --git a/src/gromacs/imd/live.cpp b/src/gromacs/imd/live.cpp
+new file mode 100644
+index 0000000..5453d15
+--- /dev/null
++++ b/src/gromacs/imd/live.cpp
+@@ -0,0 +1,461 @@
++/*
++ * Copyright 2026 strawberryHunter
++ *
++ * Added to GROMACS 2026.4 for a build that runs in web browsers (WebAssembly); not part of the official
++ * GROMACS. This file is free software: you can redistribute it and/or modify it under the terms of the GNU
++ * Lesser General Public License as published by the Free Software Foundation, either version 2.1 of the
++ * License, or (at your option) any later version. It comes without any warranty.
++ */
++/*! \internal \file
++ * \brief The live view, see live.h
++ */
++#include "gmxpre.h"
++
++#include "live.h"
++
++#ifdef __EMSCRIPTEN__
++#    include <emscripten.h>
++
++#    include <algorithm>
++#    include <condition_variable>
++#    include <mutex>
++#    include <string>
++#    include <vector>
++
++#    include "gromacs/domdec/domdec_struct.h"
++#    include "gromacs/domdec/ga2la.h"
++#    include "gromacs/mdlib/sighandler.h"
++#    include "gromacs/mdlib/update.h"
++#    include "gromacs/mdtypes/enerdata.h"
++#    include "gromacs/mdtypes/group.h"
++#    include "gromacs/mdtypes/inputrec.h"
++#    include "gromacs/pbcutil/pbc.h"
++#    include "gromacs/topology/idef.h"
++#    include "gromacs/topology/ifunc.h"
++#    include "gromacs/topology/topology.h"
++#    include "gromacs/utility/arrayref.h"
++#    include "gromacs/utility/enumerationhelpers.h"
++#    include "gromacs/utility/mpicomm.h"
++#    include "gromacs/utility/stringutil.h"
++#    include "gromacs/utility/vec.h"
++
++namespace gmx
++{
++namespace live
++{
++namespace
++{
++
++/*! \brief What the page asks for. It writes this block between two steps; 4-byte fields only,
++ * in this order, because the page addresses them by number. */
++struct Wishes
++{
++    int32_t on              = 0;     //!< 0: a normal mdrun without a page
++    int32_t stop            = 0;     //!< 1: end the run properly after the next step
++    int32_t stepsPerView    = 10;    //!< the page gets positions every so many steps
++    int32_t pulledAtom      = -1;    //!< global index of the atom that is pulled, -1 for none
++    float   pullTo[3]       = { 0, 0, 0 }; //!< nm
++    float   forceConstant   = 0;     //!< of the spring, kJ/mol/nm^2
++    float   maxForce        = 0;     //!< the spring never pulls harder, kJ/mol/nm
++    float   pullSpeed       = 0;     //!< the far end of the spring never moves faster, nm/ps
++    float   temperature     = -1;    //!< K, negative: as the run input file says
++};
++
++//! Written by the page
++// NOLINTNEXTLINE(cppcoreguidelines-avoid-non-const-global-variables)
++Wishes g_wishes;
++//! What all ranks act on; only changes while they wait for each other in meet()
++// NOLINTNEXTLINE(cppcoreguidelines-avoid-non-const-global-variables)
++Wishes g_current;
++/*! \brief The way of the far end of the spring: from \p from at \p step, along \p way
++ *
++ * It starts at the atom and has a limited speed. A spring that is stretched over the whole box at
++ * once would shoot the atom through its neighbors, and the integration would fail. */
++struct Leash
++{
++    RVec    from = { 0, 0, 0 }; //!< nm
++    RVec    way  = { 0, 0, 0 }; //!< nm
++    int64_t step = 0;
++};
++//! Only changes while all ranks wait for each other in meet()
++// NOLINTNEXTLINE(cppcoreguidelines-avoid-non-const-global-variables)
++Leash g_leash;
++//! The latest force of the spring, kJ/mol/nm; written by the rank that has the atom
++// NOLINTNEXTLINE(cppcoreguidelines-avoid-non-const-global-variables)
++real g_pullForce = 0;
++//! Latest temperature (K) and potential energy (kJ/mol) that were summed over all ranks
++// NOLINTNEXTLINE(cppcoreguidelines-avoid-non-const-global-variables)
++float g_energies[2] = { 0, 0 };
++//! The positions of all atoms in the order of the topology, nm
++// NOLINTNEXTLINE(cppcoreguidelines-avoid-non-const-global-variables)
++std::vector<float> g_positions;
++
++/*! \brief Lets the main rank do something while the other ranks wait
++ *
++ * They sleep instead of spinning, so a paused simulation uses no processor time. */
++template<typename Action>
++void meet(const MpiComm& mpiComm, Action action)
++{
++    if (mpiComm.isSerial())
++    {
++        action();
++        return;
++    }
++    static std::mutex              mutex;
++    static std::condition_variable changed;
++    static int                     arrived = 0;
++    static int64_t                 round   = 0;
++
++    std::unique_lock<std::mutex> lock(mutex);
++    ++arrived;
++    changed.notify_all();
++    if (mpiComm.isMainRank())
++    {
++        changed.wait(lock, [&] { return arrived == mpiComm.size(); });
++        action();
++        arrived = 0;
++        ++round;
++        changed.notify_all();
++    }
++    else
++    {
++        changed.wait(lock, [&, mine = round] { return round != mine; });
++    }
++}
++
++//! A JSON string
++std::string quoted(const char* text)
++{
++    std::string result = "\"";
++    for (const char* c = text; *c != '\0'; ++c)
++    {
++        if (static_cast<unsigned char>(*c) < 0x20)
++        {
++            result += formatString("\\u%04x", *c);
++            continue;
++        }
++        if (*c == '"' || *c == '\\')
++        {
++            result += '\\';
++        }
++        result += *c;
++    }
++    return result + '"';
++}
++
++//! The names, charges, masses, residues and bonds of one kind of molecule
++std::string describe(const gmx_moltype_t& type)
++{
++    const t_atoms& atoms = type.atoms;
++    std::string    text  = "{\"name\":" + quoted(*type.name) + ",\"residues\":[";
++    for (int i = 0; i < atoms.nres; i++)
++    {
++        text += formatString("%s[%s,%d]", i > 0 ? "," : "", quoted(*atoms.resinfo[i].name).c_str(), atoms.resinfo[i].nr);
++    }
++    text += "],\"atoms\":[";
++    for (int i = 0; i < atoms.nr; i++)
++    {
++        const t_atom& atom = atoms.atom[i];
++        text += formatString("%s[%s,%s,%d,%g,%g,%d]",
++                             i > 0 ? "," : "",
++                             quoted(*atoms.atomname[i]).c_str(),
++                             quoted(atoms.haveType ? *atoms.atomtype[i] : "").c_str(),
++                             atom.resind,
++                             atom.q,
++                             atom.m,
++                             atom.atomnumber);
++    }
++    text += "],\"bonds\":[";
++    const char* separator = "";
++    const auto  addBond   = [&](const int a, const int b) {
++        text += formatString("%s%d,%d", separator, a, b);
++        separator = ",";
++    };
++    for (const auto ftype : EnumerationWrapper<InteractionFunction>{})
++    {
++        const auto& list = type.ilist[ftype];
++        if (ftype == InteractionFunction::SETTLE)
++        {
++            for (int j = 0; j < list.size(); j += 1 + NRAL(ftype))
++            {
++                addBond(list.iatoms[j + 1], list.iatoms[j + 2]);
++                addBond(list.iatoms[j + 1], list.iatoms[j + 3]);
++            }
++        }
++        else if ((interaction_function[ftype].flags & IF_CHEMBOND) != 0 && NRAL(ftype) == 2)
++        {
++            for (int j = 0; j < list.size(); j += 1 + NRAL(ftype))
++            {
++                addBond(list.iatoms[j + 1], list.iatoms[j + 2]);
++            }
++        }
++    }
++    return text + "]}";
++}
++
++//! What the page has to know about the run, as JSON
++std::string describe(const t_inputrec& ir, const gmx_mtop_t& mtop)
++{
++    std::string text = formatString(
++            "{\"timeStep\":%g,\"dynamics\":%s,\"constantPressure\":%s,\"numAtoms\":%d,\"temperatures\":[",
++            ir.delta_t,
++            EI_DYNAMICS(ir.eI) ? "true" : "false",
++            ir.pressureCouplingOptions.epc != PressureCoupling::No ? "true" : "false",
++            mtop.natoms);
++    // Without a thermostat there is no target temperature
++    for (int i = 0; i < ir.opts.ngtc && ir.etc != TemperatureCoupling::No; i++)
++    {
++        text += formatString("%s%g", i > 0 ? "," : "", ir.opts.ref_t[i]);
++    }
++    text += "],\"types\":[";
++    for (size_t i = 0; i < mtop.moltype.size(); i++)
++    {
++        text += (i > 0 ? "," : "") + describe(mtop.moltype[i]);
++    }
++    text += "],\"blocks\":[";
++    for (size_t i = 0; i < mtop.molblock.size(); i++)
++    {
++        text += formatString("%s[%d,%d]", i > 0 ? "," : "", mtop.molblock[i].type, mtop.molblock[i].nmol);
++    }
++    return text + "]}";
++}
++
++//! Where the far end of the spring is at a step
++RVec leashEnd(const int64_t step, const double timeStep)
++{
++    const real length = norm(g_leash.way);
++    const real gone   = g_current.pullSpeed * static_cast<real>((step - g_leash.step) * timeStep);
++    return length <= gone ? g_leash.from + g_leash.way : g_leash.from + g_leash.way * (gone / length);
++}
++
++//! Takes over what the page asks for; only the main rank, inside meet()
++void takeWishes(const t_inputrec& ir, const int64_t step, const matrix box)
++{
++    const int pulledBefore = g_current.pulledAtom;
++    const RVec end         = pulledBefore >= 0 ? leashEnd(step, ir.delta_t) : RVec{ 0, 0, 0 };
++    g_current              = g_wishes;
++    const int atom         = g_current.pulledAtom;
++    if (atom < 0)
++    {
++        g_pullForce = 0;
++        return;
++    }
++    const RVec x = { g_positions[atom * DIM + XX], g_positions[atom * DIM + YY], g_positions[atom * DIM + ZZ] };
++    t_pbc      pbc;
++    set_pbc(&pbc, ir.pbcType, box);
++    // An atom that is stuck is not left behind: farther ahead the spring pulls no harder, and
++    // half a box ahead it would pull towards the wrong image
++    RVec lead = { 0, 0, 0 };
++    if (atom == pulledBefore)
++    {
++        pbc_dx(&pbc, end, x, lead);
++        const real length  = norm(lead);
++        const real longest = std::min(g_current.maxForce / std::max(g_current.forceConstant, 1.0F),
++                                      0.25F * std::min({ box[XX][XX], box[YY][YY], box[ZZ][ZZ] }));
++        if (length > longest)
++        {
++            lead *= longest / length;
++        }
++    }
++    g_leash.from = x + lead;
++    g_leash.step = step;
++    const RVec to = { g_current.pullTo[XX], g_current.pullTo[YY], g_current.pullTo[ZZ] };
++    pbc_dx(&pbc, to, g_leash.from, g_leash.way);
++}
++
++} // namespace
++
++EM_JS(void, gmx_live_start, (const char* description), {
++    Module["live"].start(UTF8ToString(description));
++});
++
++#    ifdef __EMSCRIPTEN_PTHREADS__
++// The page reads and writes the shared memory by itself while this returns at once or blocks
++EM_JS(void, gmx_live_show, (double step, double time, int numAtoms, const float* x, const float* box, const float* values, int numValues), {
++    Module["live"].show(step, time, numAtoms, x, box, values, numValues);
++});
++#    else
++// Suspends the WebAssembly stack, so that the worker can read the messages of the page
++EM_ASYNC_JS(void, gmx_live_show, (double step, double time, int numAtoms, const float* x, const float* box, const float* values, int numValues), {
++    await Module["live"].show(step, time, numAtoms, x, box, values, numValues);
++});
++#    endif
++
++extern "C" EMSCRIPTEN_KEEPALIVE void* gmx_live_wishes()
++{
++    return &g_wishes;
++}
++
++bool isOn()
++{
++    return g_wishes.on != 0;
++}
++
++void start(const MpiComm& mpiComm, const t_inputrec& ir, const gmx_mtop_t& mtop)
++{
++    if (!isOn())
++    {
++        return;
++    }
++    meet(mpiComm, [&] {
++        gmx_live_start(describe(ir, mtop).c_str());
++        g_positions.assign(static_cast<size_t>(mtop.natoms) * DIM, 0.0F);
++        // Nothing can be pulled before the page has seen the positions
++        g_current            = g_wishes;
++        g_current.pulledAtom = -1;
++    });
++}
++
++void startStep(const t_inputrec& ir, gmx_ekindata_t* ekind, Update* upd)
++{
++    if (!isOn() || g_current.temperature < 0 || ir.etc == TemperatureCoupling::No)
++    {
++        return;
++    }
++    bool changed = false;
++    for (int group = 0; group < ekind->numTemperatureCouplingGroups(); group++)
++    {
++        changed = changed || ekind->currentReferenceTemperature(group) != g_current.temperature;
++    }
++    if (changed)
++    {
++        ekind->setLiveTemperature(g_current.temperature);
++        upd->update_temperature_constants(ir, *ekind);
++    }
++}
++
++void applyForces(const t_inputrec&    ir,
++                 const gmx_domdec_t*  dd,
++                 const int64_t        step,
++                 const matrix         box,
++                 ArrayRef<const RVec> x,
++                 ArrayRef<RVec>       force)
++{
++    if (!isOn() || g_current.pulledAtom < 0)
++    {
++        return;
++    }
++    int atom = g_current.pulledAtom;
++    if (dd != nullptr && dd->ga2la)
++    {
++        const int* home = dd->ga2la->findHome(atom);
++        if (home == nullptr)
++        {
++            return;
++        }
++        atom = *home;
++    }
++    t_pbc pbc;
++    set_pbc(&pbc, ir.pbcType, box);
++    RVec d;
++    pbc_dx(&pbc, leashEnd(step, ir.delta_t), x[atom], d);
++    const real distance = norm(d);
++    g_pullForce         = std::min(g_current.forceConstant * distance, g_current.maxForce);
++    if (distance > 0)
++    {
++        force[atom] += d * (g_pullForce / distance);
++    }
++}
++
++void noteEnergies(const MpiComm& mpiComm, const gmx_enerdata_t& enerd)
++{
++    if (isOn() && mpiComm.isMainRank())
++    {
++        g_energies[0] = enerd.term[InteractionFunction::Temperature];
++        g_energies[1] = enerd.term[InteractionFunction::PotentialEnergy];
++    }
++}
++
++void showStep(const MpiComm&        mpiComm,
++              const gmx_domdec_t*   dd,
++              const t_inputrec&     ir,
++              const int64_t         step,
++              const double          t,
++              const matrix          box,
++              ArrayRef<const RVec>  x)
++{
++    if (!isOn() || step % std::max(1, g_current.stepsPerView) != 0)
++    {
++        return;
++    }
++    const int numAtomsGlobal = gmx::ssize(g_positions) / DIM;
++    if (mpiComm.isParallel())
++    {
++        for (int i = 0; i < dd->numHomeAtoms; i++)
++        {
++            for (int d = 0; d < DIM; d++)
++            {
++                g_positions[dd->globalAtomIndices[i] * DIM + d] = x[i][d];
++            }
++        }
++    }
++    else
++    {
++        for (int i = 0; i < numAtomsGlobal; i++)
++        {
++            for (int d = 0; d < DIM; d++)
++            {
++                g_positions[i * DIM + d] = x[i][d];
++            }
++        }
++    }
++    meet(mpiComm, [&] {
++        const float cell[DIM * DIM] = { box[XX][XX], box[XX][YY], box[XX][ZZ], box[YY][XX], box[YY][YY],
++                                        box[YY][ZZ], box[ZZ][XX], box[ZZ][YY], box[ZZ][ZZ] };
++        const float values[]        = { g_energies[0],
++                                        g_energies[1],
++                                        ir.opts.ngtc > 0 ? ir.opts.ref_t[0] : -1.0F,
++                                        static_cast<float>(ir.delta_t),
++                                        static_cast<float>(static_cast<int>(ir.etc)),
++                                        g_pullForce };
++        gmx_live_show(static_cast<double>(step), t, numAtomsGlobal, g_positions.data(), cell, values,
++                      static_cast<int>(std::size(values)));
++        takeWishes(ir, step, box);
++        if (g_current.stop != 0)
++        {
++            gmx_set_stop_condition(StopCondition::Next);
++        }
++    });
++}
++
++#else
++
++namespace gmx
++{
++namespace live
++{
++
++bool isOn()
++{
++    return false;
++}
++
++void start(const MpiComm& /*mpiComm*/, const t_inputrec& /*ir*/, const gmx_mtop_t& /*mtop*/) {}
++
++void startStep(const t_inputrec& /*ir*/, gmx_ekindata_t* /*ekind*/, Update* /*upd*/) {}
++
++void noteEnergies(const MpiComm& /*mpiComm*/, const gmx_enerdata_t& /*enerd*/) {}
++
++void applyForces(const t_inputrec& /*ir*/,
++                 const gmx_domdec_t* /*dd*/,
++                 int64_t /*step*/,
++                 const matrix /*box*/,
++                 ArrayRef<const RVec> /*x*/,
++                 ArrayRef<RVec> /*force*/)
++{
++}
++
++void showStep(const MpiComm& /*mpiComm*/,
++              const gmx_domdec_t* /*dd*/,
++              const t_inputrec& /*ir*/,
++              int64_t /*step*/,
++              double /*t*/,
++              const matrix /*box*/,
++              ArrayRef<const RVec> /*x*/)
++{
++}
++
++#endif
++
++} // namespace live
++} // namespace gmx
+diff --git a/src/gromacs/imd/live.h b/src/gromacs/imd/live.h
+new file mode 100644
+index 0000000..bbca32e
+--- /dev/null
++++ b/src/gromacs/imd/live.h
+@@ -0,0 +1,77 @@
++/*
++ * Copyright 2026 strawberryHunter
++ *
++ * Added to GROMACS 2026.4 for a build that runs in web browsers (WebAssembly); not part of the official
++ * GROMACS. This file is free software: you can redistribute it and/or modify it under the terms of the GNU
++ * Lesser General Public License as published by the Free Software Foundation, either version 2.1 of the
++ * License, or (at your option) any later version. It comes without any warranty.
++ */
++/*! \internal \file
++ * \brief The live view: shows a running simulation on a web page and takes its wishes back.
++ *
++ * In the WebAssembly build the page gets the positions every so many
++ * steps, and can ask for another temperature, pull on one atom with a spring, or stop the
++ * run. In every other build these functions do nothing.
++ */
++#ifndef GMX_IMD_LIVE_H
++#define GMX_IMD_LIVE_H
++
++#include <cstdint>
++
++#include "gromacs/utility/vectypes.h"
++
++struct gmx_domdec_t;
++struct gmx_enerdata_t;
++struct gmx_mtop_t;
++struct t_inputrec;
++class gmx_ekindata_t;
++
++namespace gmx
++{
++template<typename>
++class ArrayRef;
++class MpiComm;
++class Update;
++
++namespace live
++{
++
++//! Whether a page is watching; constant during a run
++bool isOn();
++
++/*! \brief Before the first step: tells the page what the molecules are and takes its first wishes
++ *
++ * All ranks have to call this. */
++void start(const MpiComm& mpiComm, const t_inputrec& ir, const gmx_mtop_t& mtop);
++
++//! Start of a step: takes over a target temperature the page has asked for
++void startStep(const t_inputrec& ir, gmx_ekindata_t* ekind, Update* upd);
++
++//! Adds the force of the spring with which the page pulls on an atom
++void applyForces(const t_inputrec&    ir,
++                 const gmx_domdec_t*  dd,
++                 int64_t              step,
++                 const matrix         box,
++                 ArrayRef<const RVec> x,
++                 ArrayRef<RVec>       force);
++
++//! Remembers the energies for the page; to be called when they have been summed over all ranks
++void noteEnergies(const MpiComm& mpiComm, const gmx_enerdata_t& enerd);
++
++/*! \brief Gives the positions to the page, when it is time to
++ *
++ * All ranks have to call this at every step. New wishes of the page are taken over here,
++ * while all ranks wait, so that every rank acts on them from the same step on.
++ */
++void showStep(const MpiComm&        mpiComm,
++              const gmx_domdec_t*   dd,
++              const t_inputrec&     ir,
++              int64_t               step,
++              double                t,
++              const matrix          box,
++              ArrayRef<const RVec>  x);
++
++} // namespace live
++} // namespace gmx
++
++#endif
+diff --git a/src/gromacs/mdlib/sim_util.cpp b/src/gromacs/mdlib/sim_util.cpp
+index c9b4a71..786a9c2 100644
+--- a/src/gromacs/mdlib/sim_util.cpp
++++ b/src/gromacs/mdlib/sim_util.cpp
+@@ -31,6 +31,7 @@
+  * To help us fund GROMACS development, we humbly ask that you cite
+  * the research papers on the package. Check out https://www.gromacs.org.
+  */
++/* Changed in December 2026 for a build that runs in web browsers (WebAssembly); not an official GROMACS file. */
+ #include "gmxpre.h"
+ 
+ #include "config.h"
+@@ -68,6 +69,7 @@
+ #include "gromacs/gpu_utils/devicebuffer_datatype.h"
+ #include "gromacs/gpu_utils/gpu_utils.h"
+ #include "gromacs/imd/imd.h"
++#include "gromacs/imd/live.h"
+ #include "gromacs/listed_forces/disre.h"
+ #include "gromacs/listed_forces/listed_forces.h"
+ #include "gromacs/listed_forces/listed_forces_gpu.h"
+@@ -732,6 +734,12 @@ static void computeSpecialForces(FILE*                fplog,
+     {
+         imdSession->applyForces(forceWithVirialMtsLevel0->force_);
+     }
++
++    // Note: this condition is mirrored in haveSpecialForces()
++    if (live::isOn() && stepWork.computeForces)
++    {
++        live::applyForces(inputrec, dd, step, box, x, forceWithVirialMtsLevel0->force_);
++    }
+ }
+ 
+ /*! \brief Launch the prepare_step and spread stages of PME GPU.
+diff --git a/src/gromacs/mdrun/md.cpp b/src/gromacs/mdrun/md.cpp
+index c823942..4c30350 100644
+--- a/src/gromacs/mdrun/md.cpp
++++ b/src/gromacs/mdrun/md.cpp
+@@ -31,6 +31,7 @@
+  * To help us fund GROMACS development, we humbly ask that you cite
+  * the research papers on the package. Check out https://www.gromacs.org.
+  */
++/* Changed in December 2026 for a build that runs in web browsers (WebAssembly); not an official GROMACS file. */
+ /*! \internal \file
+  *
+  * \brief Implements the integrator for normal molecular dynamics simulations
+@@ -80,6 +81,7 @@
+ #include "gromacs/gpu_utils/gpu_utils.h"
+ #include "gromacs/gpu_utils/hostallocator.h"
+ #include "gromacs/imd/imd.h"
++#include "gromacs/imd/live.h"
+ #include "gromacs/listed_forces/listed_forces.h"
+ #include "gromacs/listed_forces/listed_forces_gpu.h"
+ #include "gromacs/math/arrayrefwithpadding.h"
+@@ -865,6 +867,7 @@ void gmx::LegacySimulator::do_md()
+     bool usedMdGpuGraphLastStep = false;
+     /* and stop now if we should */
+     bLastStep = (bLastStep || (ir->nsteps >= 0 && step_rel > ir->nsteps));
++    live::start(cr_->commMyGroup, *ir, topGlobal_);
+     while (!bLastStep)
+     {
+         /* Determine if this is a neighbor search step */
+@@ -912,6 +915,7 @@ void gmx::LegacySimulator::do_md()
+             // Simulated annealing updates the reference temperature.
+             update_annealing_target_temp(*ir, t, ekind_, &upd);
+         }
++        live::startStep(*ir, ekind_, &upd);
+ 
+         /* Stop Center of Mass motion */
+         const bool bStopCM = (ir->comm_mode != ComRemovalAlgorithm::No && do_per_step(step, ir->nstcomm));
+@@ -1428,6 +1432,7 @@ void gmx::LegacySimulator::do_md()
+                                      ekindataState);
+             /* Check if IMD step and do IMD communication, if bIMD is TRUE. */
+             bInteractiveMDstep = imdSession_->run(step, bNS, state_->box, state_->x, t);
++            live::showStep(cr_->commMyGroup, cr_->dd, *ir, step, t, state_->box, state_->x);
+ 
+             /* kludge -- virial is lost with restart for MTTK NPT control. Must reload (saved earlier). */
+             if (startingBehavior_ != StartingBehavior::NewSimulation && bFirstStep
+@@ -2169,6 +2174,10 @@ void gmx::LegacySimulator::do_md()
+ 
+         /* If bIMD is TRUE, the main updates the IMD energy record and sends positions to VMD client */
+         imdSession_->updateEnergyRecordAndSendPositionsAndEnergies(bInteractiveMDstep, step, bCalcEner);
++        if (bCalcEner)
++        {
++            live::noteEnergies(cr_->commMyGroup, *enerd_);
++        }
+ 
+         // any run that uses GPUs must be at least offloading nonbondeds
+         const bool usingGpu = simulationWork.useGpuNonbonded;
+diff --git a/src/gromacs/mdrun/minimize.cpp b/src/gromacs/mdrun/minimize.cpp
+index 9dc2390..49373bd 100644
+--- a/src/gromacs/mdrun/minimize.cpp
++++ b/src/gromacs/mdrun/minimize.cpp
+@@ -31,6 +31,7 @@
+  * To help us fund GROMACS development, we humbly ask that you cite
+  * the research papers on the package. Check out https://www.gromacs.org.
+  */
++/* Changed in December 2026 for a build that runs in web browsers (WebAssembly); not an official GROMACS file. */
+ /*! \internal \file
+  *
+  * \brief This file defines integrators for energy minimization
+@@ -74,6 +75,7 @@
+ #include "gromacs/gmxlib/network.h"
+ #include "gromacs/gmxlib/nrnb.h"
+ #include "gromacs/imd/imd.h"
++#include "gromacs/imd/live.h"
+ #include "gromacs/linearalgebra/sparsematrix.h"
+ #include "gromacs/listed_forces/listed_forces.h"
+ #include "gromacs/listed_forces/listed_forces_gpu.h"
+@@ -2955,6 +2957,10 @@ void LegacySimulator::do_steep()
+         /* Print to the screen  */
+         sp_header(stderr, SD, inputRec_->em_tol, nsteps);
+     }
++    if (cr_->commMyGroup.isSerial())
++    {
++        live::start(cr_->commMyGroup, *inputRec_, topGlobal_);
++    }
+     if (fpLog_)
+     {
+         sp_header(fpLog_, SD, inputRec_->em_tol, nsteps);
+@@ -3155,6 +3161,12 @@ void LegacySimulator::do_steep()
+             bAbort = TRUE;
+         }
+ 
++        if (cr_->commMyGroup.isSerial())
++        {
++            live::noteEnergies(cr_->commMyGroup, *enerd_);
++            live::showStep(cr_->commMyGroup, nullptr, *inputRec_, count, count, s_min->s.box, s_min->s.x);
++        }
++
+         /* Send IMD energies and positions, if bIMD is TRUE. */
+         if (imdSession_->run(count,
+                              TRUE,
+diff --git a/src/gromacs/mdrun/tpi.cpp b/src/gromacs/mdrun/tpi.cpp
+index 5ce1d5e..b639201 100644
+--- a/src/gromacs/mdrun/tpi.cpp
++++ b/src/gromacs/mdrun/tpi.cpp
+@@ -31,6 +31,7 @@
+  * To help us fund GROMACS development, we humbly ask that you cite
+  * the research papers on the package. Check out https://www.gromacs.org.
+  */
++/* Changed in December 2026 for a build that runs in web browsers (WebAssembly); not an official GROMACS file. */
+ /*! \internal \file
+  *
+  * \brief This file defines the integrator for test particle insertion
+@@ -604,7 +605,9 @@ std::pair<double, double> TestParticleInsertion::performSingleInsertion(const do
+              nullptr,
+              fr_.longRangeNonbondeds.get(),
+              DDBalanceRegionHandler(nullptr));
++#ifdef FE_DIVBYZERO // WebAssembly has no floating-point exception flags
+     std::feclearexcept(FE_DIVBYZERO | FE_INVALID | FE_OVERFLOW);
++#endif
+     std::feupdateenv(&floatingPointEnvironment);
+ 
+     if (usingRF(fr_.ic->coulomb.type))
+diff --git a/src/gromacs/mdtypes/group.h b/src/gromacs/mdtypes/group.h
+index 9e8dbe0..14f114f 100644
+--- a/src/gromacs/mdtypes/group.h
++++ b/src/gromacs/mdtypes/group.h
+@@ -31,6 +31,7 @@
+  * To help us fund GROMACS development, we humbly ask that you cite
+  * the research papers on the package. Check out https://www.gromacs.org.
+  */
++/* Changed in December 2026 for a build that runs in web browsers (WebAssembly); not an official GROMACS file. */
+ #ifndef GMX_MDTYPES_GROUP_H
+ #define GMX_MDTYPES_GROUP_H
+ 
+@@ -180,6 +181,16 @@ public:
+         currentEnsembleTemperature_ = ensembleTemperature;
+     }
+ 
++    //! Sets one temperature for all groups and the ensemble; used by the live view, see imd/live.h
++    void setLiveTemperature(const real temperature)
++    {
++        for (real& reference : currentReferenceTemperature_)
++        {
++            reference = temperature;
++        }
++        currentEnsembleTemperature_ = temperature;
++    }
++
+ private:
+     //! The reference temperatures, can change when using simulated annealing
+     std::vector<real> currentReferenceTemperature_;
+diff --git a/src/gromacs/simd/include/gromacs/simd/impl_x86_sse2/impl_x86_sse2_definitions.h b/src/gromacs/simd/include/gromacs/simd/impl_x86_sse2/impl_x86_sse2_definitions.h
+index 2610921..d8ef0aa 100644
+--- a/src/gromacs/simd/include/gromacs/simd/impl_x86_sse2/impl_x86_sse2_definitions.h
++++ b/src/gromacs/simd/include/gromacs/simd/impl_x86_sse2/impl_x86_sse2_definitions.h
+@@ -31,6 +31,7 @@
+  * To help us fund GROMACS development, we humbly ask that you cite
+  * the research papers on the package. Check out https://www.gromacs.org.
+  */
++/* Changed in December 2026 for a build that runs in web browsers (WebAssembly); not an official GROMACS file. */
+ 
+ #ifndef GMX_SIMD_IMPL_X86_SSE2_DEFINITIONS_H
+ #define GMX_SIMD_IMPL_X86_SSE2_DEFINITIONS_H
+@@ -76,7 +77,12 @@
+ #define GMX_SIMD_DINT32_WIDTH 2
+ #define GMX_SIMD4_WIDTH 4
+ #define GMX_SIMD_ALIGNMENT 16 // Bytes (4*single or 2*double)
+-#define GMX_SIMD_RSQRT_BITS 11
+-#define GMX_SIMD_RCP_BITS 11
++#ifdef __EMSCRIPTEN__ // WebAssembly has no estimates: these are full divisions and square roots
++#    define GMX_SIMD_RSQRT_BITS 22
++#    define GMX_SIMD_RCP_BITS 22
++#else
++#    define GMX_SIMD_RSQRT_BITS 11
++#    define GMX_SIMD_RCP_BITS 11
++#endif
+ 
+ #endif // GMX_SIMD_IMPL_X86_SSE2_DEFINITIONS_H
+diff --git a/src/gromacs/simd/include/gromacs/simd/impl_x86_sse2/impl_x86_sse2_simd_float.h b/src/gromacs/simd/include/gromacs/simd/impl_x86_sse2/impl_x86_sse2_simd_float.h
+index 8cdd7d7..2733df4 100644
+--- a/src/gromacs/simd/include/gromacs/simd/impl_x86_sse2/impl_x86_sse2_simd_float.h
++++ b/src/gromacs/simd/include/gromacs/simd/impl_x86_sse2/impl_x86_sse2_simd_float.h
+@@ -31,12 +31,16 @@
+  * To help us fund GROMACS development, we humbly ask that you cite
+  * the research papers on the package. Check out https://www.gromacs.org.
+  */
++/* Changed in December 2026 for a build that runs in web browsers (WebAssembly); not an official GROMACS file. */
+ #ifndef GMX_SIMD_IMPL_X86_SSE2_SIMD_FLOAT_H
+ #define GMX_SIMD_IMPL_X86_SSE2_SIMD_FLOAT_H
+ 
+ #include "config.h"
+ 
+ #include <emmintrin.h>
++#ifdef __EMSCRIPTEN__
++#    include <wasm_simd128.h>
++#endif
+ 
+ #include <cassert>
+ #include <cstddef>
+@@ -529,12 +533,20 @@ static inline SimdFInt32 gmx_simdcall blend(SimdFInt32 a, SimdFInt32 b, SimdFIBo
+ 
+ static inline SimdFInt32 gmx_simdcall cvtR2I(SimdFloat a)
+ {
++#ifdef __EMSCRIPTEN__ // the header of Emscripten does this one number at a time
++    return { (__m128i)wasm_i32x4_trunc_sat_f32x4(wasm_f32x4_nearest((v128_t)a.simdInternal_)) };
++#else
+     return { _mm_cvtps_epi32(a.simdInternal_) };
++#endif
+ }
+ 
+ static inline SimdFInt32 gmx_simdcall cvttR2I(SimdFloat a)
+ {
++#ifdef __EMSCRIPTEN__
++    return { (__m128i)wasm_i32x4_trunc_sat_f32x4((v128_t)a.simdInternal_) };
++#else
+     return { _mm_cvttps_epi32(a.simdInternal_) };
++#endif
+ }
+ 
+ static inline SimdFloat gmx_simdcall cvtI2R(SimdFInt32 a)
+diff --git a/src/gromacs/simd/include/gromacs/simd/impl_x86_sse4_1/impl_x86_sse4_1_definitions.h b/src/gromacs/simd/include/gromacs/simd/impl_x86_sse4_1/impl_x86_sse4_1_definitions.h
+index 02f5e47..4c94e3e 100644
+--- a/src/gromacs/simd/include/gromacs/simd/impl_x86_sse4_1/impl_x86_sse4_1_definitions.h
++++ b/src/gromacs/simd/include/gromacs/simd/impl_x86_sse4_1/impl_x86_sse4_1_definitions.h
+@@ -31,6 +31,7 @@
+  * To help us fund GROMACS development, we humbly ask that you cite
+  * the research papers on the package. Check out https://www.gromacs.org.
+  */
++/* Changed in December 2026 for a build that runs in web browsers (WebAssembly); not an official GROMACS file. */
+ 
+ #ifndef GMX_SIMD_IMPL_X86_SSE4_1_DEFINITIONS_H
+ #define GMX_SIMD_IMPL_X86_SSE4_1_DEFINITIONS_H
+@@ -76,7 +77,12 @@
+ #define GMX_SIMD_DINT32_WIDTH 2
+ #define GMX_SIMD4_WIDTH 4
+ #define GMX_SIMD_ALIGNMENT 16 // Bytes (4*single or 2*double)
+-#define GMX_SIMD_RSQRT_BITS 11
+-#define GMX_SIMD_RCP_BITS 11
++#ifdef __EMSCRIPTEN__ // WebAssembly has no estimates: these are full divisions and square roots
++#    define GMX_SIMD_RSQRT_BITS 22
++#    define GMX_SIMD_RCP_BITS 22
++#else
++#    define GMX_SIMD_RSQRT_BITS 11
++#    define GMX_SIMD_RCP_BITS 11
++#endif
+ 
+ #endif // GMX_SIMD_IMPL_X86_SSE4_1_DEFINITIONS_H
+diff --git a/src/gromacs/taskassignment/decidesimulationworkload.cpp b/src/gromacs/taskassignment/decidesimulationworkload.cpp
+index 39bc48d..8dcae5f 100644
+--- a/src/gromacs/taskassignment/decidesimulationworkload.cpp
++++ b/src/gromacs/taskassignment/decidesimulationworkload.cpp
+@@ -31,6 +31,7 @@
+  * To help us fund GROMACS development, we humbly ask that you cite
+  * the research papers on the package. Check out https://www.gromacs.org.
+  */
++/* Changed in December 2026 for a build that runs in web browsers (WebAssembly); not an official GROMACS file. */
+ /*! \internal \file
+  * \brief Declares utility functions to manage step, domain-lifetime, and run workload data structures.
+  *
+@@ -53,6 +54,7 @@
+ #include "gromacs/essentialdynamics/edsam.h"
+ #include "gromacs/ewald/pme.h"
+ #include "gromacs/gpu_utils/capabilities.h"
++#include "gromacs/imd/live.h"
+ #include "gromacs/listed_forces/listed_forces.h"
+ #include "gromacs/listed_forces/listed_forces_gpu.h"
+ #include "gromacs/mdlib/force_flags.h"
+@@ -190,7 +192,8 @@ static bool haveSpecialForces(const t_inputrec&          inputrec,
+             inputrec.bDoAwh ||                                     // AWH
+             inputrec.bRot ||                                       // enforced rotation
+             (ed != nullptr) ||                                     // flooding
+-            (inputrec.bIMD));                                      // IMD
++            (inputrec.bIMD) ||                                     // IMD
++            gmx::live::isOn());                                    // live view
+ }
+ 
+ DomainLifetimeWorkload setupDomainLifetimeWorkload(const t_inputrec&         inputrec,

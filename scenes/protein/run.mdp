@@ -1,0 +1,20 @@
+; 4 fs steps: the hydrogens are made three times heavier at the cost of their neighbours
+integrator      = md
+dt              = 0.004      ; ps
+nsteps          = -1         ; until you stop it
+nstxout-compressed = 500
+nstlog          = 500
+nstenergy       = 500
+nstcalcenergy   = 20
+constraints     = h-bonds
+coulombtype     = PME
+rcoulomb        = 0.9        ; nm
+rvdw            = 0.9        ; nm
+fourierspacing  = 0.12       ; nm
+DispCorr        = EnerPres
+tcoupl          = v-rescale
+tc-grps         = System
+tau_t           = 0.5
+ref_t           = 300
+continuation    = yes        ; after 100 ps at 300 K and 1 bar
+mass-repartition-factor = 3

@@ -1,0 +1,7 @@
+#include "tip4p-ice.itp"
+
+[ system ]
+A slab of ice
+
+[ molecules ]
+SOL NMOL
