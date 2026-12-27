@@ -96,10 +96,13 @@ export class Stage {
   private hidden: ReturnType<typeof setTimeout> | null = null;
   private held: { atom: number; from: number; to: number } | null = null;
   private pulling: Pull | null = null;
+  /** kJ/mol/nm; the mean of the last pictures, because the spring trembles with the atom it holds */
+  private smoothForce = 0;
   private turning = !matchMedia("(prefers-reduced-motion: reduce)").matches;
   private speed = { time: 0, at: 0, nsPerDay: 0 };
   private smoothT = 0;
   private lastStatus = 0;
+  private lastForce = 0;
   private animation = 0;
   private sharpness = 1;
   private slowFrames = 0;
@@ -220,6 +223,13 @@ export class Stage {
     if (!this.pulling) this.offset = recentre(frame.positions, this.anchor, frame.box, this.offset, this.shown.length === 0 ? 1 : 0.02);
     makeWhole(frame.positions, frame.box, this.system, this.offset, this.whole);
     if (this.shown.length !== this.whole.length) this.shown = this.whole.slice();
+    if (this.pulling) {
+      this.smoothForce += 0.2 * (frame.pullForce - this.smoothForce);
+      if (now - this.lastForce > 100) {
+        this.lastForce = now;
+        this.tellPull();
+      }
+    }
     if (now - this.lastStatus > 250) {
       this.lastStatus = now;
       this.tell();
@@ -451,6 +461,7 @@ export class Stage {
         mode = "pull";
         this.hold(atom);
         this.pulling = { atom, depth: this.shownAt(atom), x, y };
+        this.smoothForce = 0;
         this.listener.onFirstPull();
         canvas.style.cursor = "grabbing";
       } else mode = event.button === 0 && !event.shiftKey ? "turn" : "shift";
@@ -524,8 +535,8 @@ export class Stage {
   }
 
   private tellPull(): void {
-    const { pulling, frame } = this;
-    if (pulling) this.listener.onHeld({ name: this.nameOf(pulling.atom), force: (frame?.pullForce ?? 0) * PICONEWTON, x: pulling.x, y: pulling.y });
+    const { pulling } = this;
+    if (pulling) this.listener.onHeld({ name: this.nameOf(pulling.atom), force: this.smoothForce * PICONEWTON, x: pulling.x, y: pulling.y });
   }
 
   private letGo(): void {

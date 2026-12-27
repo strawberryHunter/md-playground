@@ -22,8 +22,9 @@ const url = process.env.URL ?? server.resolvedUrls.local[0];
 const isChrome = name === "chrome" || name === "chromium";
 const browser = await (isChrome ? playwright.chromium : playwright[name]).launch({
   channel: name === "chrome" ? "chrome" : undefined,
-  // Machines without a graphics card draw with the processor
+  // Machines without a graphics card draw with the processor. Firefox on Linux needs a screen for that as well: xvfb-run -a node tests/page.mjs firefox
   args: isChrome ? (process.platform === "darwin" ? ["--enable-gpu", "--use-angle=metal"] : ["--enable-unsafe-swiftshader"]) : [],
+  firefoxUserPrefs: name === "firefox" && process.platform !== "darwin" ? { "webgl.force-enabled": true } : undefined,
 });
 
 const given = (name) => fileURLToPath(new URL(`files/${name}`, import.meta.url));
@@ -95,12 +96,15 @@ const tests = {
     await page.mouse.down();
     await page.mouse.move(x + 60, y - 40, { steps: 5 });
     await page.mouse.move(x + 160, y - 110, { steps: 5 });
-    await page.waitForTimeout(1200);
-    await page.mouse.move(x + 161, y - 110);
-    await page.waitForTimeout(100);
-    const force = Number((await page.locator("main").innerText()).match(/DPPC\s*(\d+) pN/)?.[1]);
+    // The pointer rests, the force does not. On a fast computer the lipid is soon there, and the spring slack again
+    const forces = [];
+    for (let i = 0; i < 12; i++) {
+      await page.waitForTimeout(100);
+      forces.push(Number((await page.locator("main").innerText()).match(/DPPC\s*(\d+) pN/)?.[1]));
+    }
     await page.screenshot({ path: join(folder, `${name}-pull.png`) });
-    assert.ok(force > 50 && force <= 2500, `force ${force} pN`);
+    const force = Math.max(...forces);
+    assert.ok(force > 50 && force <= 2500 && new Set(forces).size > 3, `forces ${forces} pN`);
     await page.mouse.up();
     assert.doesNotMatch(await page.locator("main").innerText(), /pN|Drag a molecule/);
     const before = await time();

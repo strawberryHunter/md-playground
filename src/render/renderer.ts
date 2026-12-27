@@ -137,7 +137,7 @@ export class Renderer {
 
   constructor(readonly canvas: HTMLCanvasElement | OffscreenCanvas) {
     const gl = canvas.getContext("webgl2", { alpha: false, antialias: false, depth: false, powerPreference: "high-performance" }) as GL | null;
-    if (!gl) throw new Error("This browser has no WebGL 2, which draws the molecules.");
+    if (!gl) throw new Error("This browser gives the page no WebGL 2, which draws the molecules. Hardware acceleration may be switched off in its settings.");
     this.gl = gl;
     this.programs = {
       sphere: new Program(gl, SPHERE_VERTEX, SPHERE_FRAGMENT),

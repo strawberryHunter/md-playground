@@ -37,7 +37,7 @@ jobs:
       # Not the recording, which is checked with ffprobe
       - run: |
           mkdir pictures
-          node tests/page.mjs ${{ matrix.browser }} pull heat pause save scenes protein beads system wrong phone pages
+          ${{ matrix.system == 'ubuntu' && 'xvfb-run -a' || '' }} node tests/page.mjs ${{ matrix.browser }} pull heat pause save scenes protein beads system wrong phone pages
         env:
           OUT: pictures
       - uses: actions/upload-artifact@v7
